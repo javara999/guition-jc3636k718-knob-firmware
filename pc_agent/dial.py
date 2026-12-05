@@ -19,6 +19,8 @@ from ctypes import wintypes as W
 import hid_log
 import volume_sync
 import audio_route
+import browser_scroll
+import paths
 import menu
 from overlay import user32
 
@@ -42,8 +44,10 @@ class Dial:
         self.connected = False
         self.events = queue.Queue()
         self._t_prev = None
+        self.browser_scroll = browser_scroll.Monitor(paths.data(browser_scroll.CONFIG))
 
     def start(self):
+        self.browser_scroll.start()
         threading.Thread(target=self._hid_thread, daemon=True).start()
 
     # ---- reader thread: only queues + wakes the window thread ----
@@ -99,10 +103,10 @@ class Dial:
                                 print(f"[route] status unavailable: {e}", flush=True)
                             route_error = True
                     # Changes go immediately; unchanged values refresh every second.
-                    current = (state, route, usb and state is not None)
+                    current = (state, route, usb and state is not None, usb and self.browser_scroll.active())
                     if current != last_state or now - last_beat >= ALIVE_EVERY_S:
                         last_beat = now
-                        h.write(hid_log.volume_report(state, route, direct_control=current[2]))
+                        h.write(hid_log.volume_report(state, route, direct_control=current[2], browser_scroll=current[3]))
                         last_state = current
                     data = h.read(64, 100)
                     if not data:

@@ -45,7 +45,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.3.2a8"
+#define FW_VERSION "1.3.2a9"
 #define KNOB_WIFI 0             // 1 = Wi-Fi + HTTP mode (needs secrets.h)
 
 #include <lvgl.h>
@@ -261,6 +261,10 @@ static Preferences prefs;
 // Current mode (NVS "knob": mode = ModeKind, axis_h, accel, scr_media; 1.3.0: order, rev_v, rev_h, col_v, col_h)
 static int cur_mode = 0;                      // index into MODES[]
 static void settings_log(const char *what);  // 1.3.0, defined before setup()
+static int browser_prev_mode = -1;          // temporary auto mode; never persist the override
+static bool browser_prev_media = false;
+static bool browser_override = false;
+static bool browser_manual = false;
 static bool scroll_media = false;             // Scroll mode page: false = scroll, true = Media (track skip)
 static ModeKind cur_kind() {                  // what the knob does right now (Scroll has two pages)
   ModeKind k = MODES[cur_mode].kind;
@@ -1615,8 +1619,14 @@ static bool tap_clears_alert() {
   return false;
 }
 
+static void browser_manual_mode() {
+  // User choice wins until the browser leaves the matching domain.
+  browser_override = false;
+  browser_prev_mode = -1;
+  browser_manual = true;
+}
 static void save_mode() {
-  prefs.putUChar("mode", (uint8_t)MODES[cur_mode].kind);   // the kind, not the list index (the list can change)
+  prefs.putUChar("mode", (uint8_t)MODES[browser_override ? browser_prev_mode : cur_mode].kind);   // the kind, not the list index (the list can change)
   prefs.putBool("axis_h", scroll_h);
 }
 
@@ -1635,7 +1645,8 @@ static void menu_close(bool apply) {
   if (menu_timer) { lv_timer_delete(menu_timer); menu_timer = NULL; }
   lv_obj_delete_async(menu);                 // may be called from the menu's own event
   menu = NULL;
-  if (apply && mode_order[menu_sel] != cur_mode) {
+  if (apply) {
+    browser_manual_mode();
     cur_mode = mode_order[menu_sel];
     save_mode();
   }
@@ -1981,8 +1992,10 @@ static void page_switch(bool second) {
   }
   if (k != MODE_SCROLL || menu || bt_ov) return;
   if (second == scroll_media) { haptic_fx(HAP_PAGE_SAME, true); return; }
+  browser_manual_mode();
   scroll_media = second;
   prefs.putBool("scr_media", scroll_media);
+  save_mode();
   apply_mode();
   ring_flash(0);
   haptic_fx(HAP_PAGE, true);
@@ -2021,6 +2034,7 @@ static void mode_jump(ModeKind to) {
   int i = mode_index(to);
   if (i < 0 || i == cur_mode) return;
   const char *from = MODES[cur_mode].name;
+  browser_manual_mode();
   cur_mode = i;
   save_mode();
   apply_mode();
@@ -2052,6 +2066,47 @@ static void dtap_timeout_cb(lv_timer_t *t) {
   if (cur_kind() == MODE_SCROLL && dtap_mode == cur_mode) scroll_axis_toggle();   // dropped if mode / page changed meanwhile
 }
 
+static void browser_scroll_tick() {
+  // Match telemetry is independent of the endpoint volume validity bit.
+  const bool matched = usb_live() && pc_volume_usb.browser_scroll &&
+      (uint32_t)(millis() - pc_volume_usb.stamp) < PC_VOLUME_TIMEOUT_MS;
+  if (!matched) browser_manual = false;
+  if (menu || bt_ov || timer_st != T_IDLE ||
+      (uint32_t)(millis() - last_input) < 350U) return;
+  const int scroll = mode_index(MODE_SCROLL);
+  if (browser_override && (!matched || scroll < 0)) {
+    const int previous = browser_prev_mode;
+    browser_override = false;
+    browser_prev_mode = -1;
+    if (previous >= 0 && mode_pos(previous) >= 0) {
+      cur_mode = previous;
+      scroll_media = browser_prev_media;
+    } else if (mode_pos(cur_mode) < 0) {
+      cur_mode = mode_order[0];
+    }
+    volume_tap_cancel();
+    dtap_t = 0;
+    if (dtap_timer) { lv_timer_delete(dtap_timer); dtap_timer = NULL; }
+    apply_mode();
+    DLog.println("[browser] restored previous mode");
+    return;
+  }
+  if (!matched || browser_override || browser_manual || scroll < 0) return;
+  // Leave explicitly selected non-PC modes and pairing screens alone.
+  ModeKind k = cur_kind();
+  if (k != MODE_PC_VOLUME && k != MODE_SCROLL && k != MODE_MEDIA && k != MODE_AGENT) return;
+  if (k == MODE_SCROLL) return;  // already scrolling; no temporary override necessary
+  browser_prev_mode = cur_mode;
+  browser_prev_media = scroll_media;
+  browser_override = true;
+  cur_mode = scroll;
+  scroll_media = false;
+  volume_tap_cancel();
+  dtap_t = 0;
+  if (dtap_timer) { lv_timer_delete(dtap_timer); dtap_timer = NULL; }
+  apply_mode();
+  DLog.println("[browser] automatic Scroll mode");
+}
 static void volume_play_pause() {
   bool ok = hid_send(CONSUMER_CONTROL_PLAY_PAUSE);
   DLog.printf("[hid] play/pause %s\n", ok ? "sent" : "no usb/bt");
@@ -2788,7 +2843,11 @@ static bool settings_handle(const uint8_t *r, bool ble) {
   if (ch != col_h) { col_h = ch; prefs.putUInt("col_h", ch); writes++; }
   if (writes) {
     if (menu) menu_close(false);                    // the open list was built from the old order
+    if (browser_override && mode_pos(browser_prev_mode) < 0) {
+      browser_manual_mode();
+    }
     if (mode_pos(cur_mode) < 0) {                   // current mode hidden -> first visible
+      browser_manual_mode();
       cur_mode = mode_order[0];
       save_mode();
     }
@@ -3154,6 +3213,7 @@ void loop() {
   bool usb_ok = usb_live();
   if (usb_ok != last_usb) {
     volume_tap_cancel();
+    if (!usb_ok) pc_volume_usb.browser_scroll = false;
     last_usb = usb_ok;
     usb_ok_now = usb_ok;
     apply_mode();
@@ -3171,6 +3231,7 @@ void loop() {
   static uint32_t seen_bt = 0;
   if (bt_seq != seen_bt) { seen_bt = bt_seq; volume_tap_cancel(); if (bt_inited) bt_slots_refresh(); apply_mode(); }
 
+  browser_scroll_tick();
   volume_tick();
   volume_tap_tick();
   power_loop();

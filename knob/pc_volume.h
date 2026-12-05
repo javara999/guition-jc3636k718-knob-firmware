@@ -12,6 +12,7 @@ struct PcVolumeState {
   bool route_supported = false;
   uint8_t route = 0;
   bool direct_control = false;
+  bool browser_scroll = false;
 };
 
 static constexpr uint32_t PC_VOLUME_TIMEOUT_MS = 2500;
@@ -27,6 +28,7 @@ static inline bool pc_volume_decode(const uint8_t *r, uint32_t now, PcVolumeStat
   state.route_supported = r[6] == 1 && r[7] <= 3;
   state.route = state.route_supported ? r[7] : 0;
   state.direct_control = r[8] == 1;
+  state.browser_scroll = r[9] == 1;
   return true;
 }
 

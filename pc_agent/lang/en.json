@@ -1,6 +1,15 @@
 {
   "name": "English",
   "strings": {
+    "browser_scroll.open": "Auto Scroll",
+    "browser_scroll.title": "Browser auto scroll",
+    "browser_scroll.enabled": "Enable automatic Scroll mode",
+    "browser_scroll.domains": "Domains (one per line)",
+    "browser_scroll.hint": "When a Chromium browser shows a matching host, switch the USB knob to Scroll. Subdomains are included. Leaving restores the previous mode.",
+    "browser_scroll.placeholder": "example.com\n*.example.org",
+    "browser_scroll.privacy": "Stored locally, not in Git. Only the match flag is sent to the knob. Firmware 1.3.2a9 or later required.",
+    "browser_scroll.saved": "Saved. Applied automatically.",
+    "browser_scroll.failed": "Unable to read or save the domain list. Check the entries.",
     "app.already_running": "Desk agent is already running (tray icon).",
     "tray.set": "Set: {name}",
     "tray.hotkey": "Menu key: {key}",

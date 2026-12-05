@@ -4,3 +4,7 @@ build/
 *.map
 __pycache__/
 secrets.h
+
+# Private browser rules (local only)
+browser-scroll.local.json
+.browser-scroll-*.tmp

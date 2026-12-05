@@ -545,6 +545,40 @@ function openKnob() {
   knobRead();
 }
 
+async function openBrowserScroll() {
+  $("browser-scroll-dlg").showModal();
+  $("browser-scroll-save").disabled = true;
+  const s = $("browser-scroll-status");
+  s.textContent = "";
+  s.className = "status";
+  try {
+    const r = await api.browser_scroll_read();
+    if (!r.ok) throw new Error(r.error);
+    $("browser-scroll-enabled").checked = r.enabled;
+    $("browser-scroll-domains").value = r.domains.join("\n");
+    $("browser-scroll-save").disabled = false;
+  } catch (e) {
+    s.textContent = T("browser_scroll.failed");
+    s.className = "status bad";
+  }
+}
+async function saveBrowserScroll() {
+  const s = $("browser-scroll-status");
+  $("browser-scroll-save").disabled = true;
+  try {
+    const r = await api.browser_scroll_write($("browser-scroll-enabled").checked, $("browser-scroll-domains").value);
+    if (!r.ok) throw new Error(r.error);
+    $("browser-scroll-domains").value = r.domains.join("\n");
+    s.textContent = T("browser_scroll.saved");
+    s.className = "status ok";
+  } catch (e) {
+    s.textContent = T("browser_scroll.failed");
+    s.className = "status bad";
+  } finally {
+    $("browser-scroll-save").disabled = false;
+  }
+}
+
 // ---------- load / save ----------
 function renderAll() {
   renderLang(); renderGlobal(); renderSets(); renderSetHead(); renderSlots(); previewSoon();
@@ -582,6 +616,9 @@ window.addEventListener("pywebviewready", async () => {
   $("btn-reload").onclick = () => { if (!dirty || confirm(T("editor.ask_revert"))) load(); };
   $("btn-add-set").onclick = addSet;
   $("btn-knob").onclick = openKnob;
+  $("btn-browser-scroll").onclick = openBrowserScroll;
+  $("browser-scroll-close").onclick = () => $("browser-scroll-dlg").close();
+  $("browser-scroll-save").onclick = saveBrowserScroll;
   $("knob-read").onclick = knobRead;
   $("knob-close").onclick = () => $("knob-dlg").close();
   $("knob-apply").onclick = knobApply;

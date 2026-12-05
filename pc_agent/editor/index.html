@@ -12,6 +12,7 @@
 <header class="bar">
   <h1 data-i18n="editor.title"></h1>
   <span id="status" class="status"></span>
+  <button id="btn-browser-scroll" class="ghost" data-i18n="browser_scroll.open"></button>
   <button id="btn-knob" class="ghost" data-i18n="knob.open" data-i18n-title="knob.open_tip"></button>
   <button id="btn-reload" class="ghost"data-i18n="editor.reload" data-i18n-title="editor.reload_tip"></button>
   <button id="btn-save" class="primary" disabled data-i18n="editor.save"></button>
@@ -130,6 +131,26 @@
     <div class="knob-foot end">
       <span id="knob-status" class="status"></span>
       <button id="knob-apply" class="primary" data-i18n="knob.apply" disabled></button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="browser-scroll-dlg">
+  <div class="dlg knob">
+    <div class="head">
+      <h2 data-i18n="browser_scroll.title"></h2>
+      <button id="browser-scroll-close" class="ghost small" data-i18n="editor.close"></button>
+    </div>
+    <p class="hint" data-i18n="browser_scroll.hint"></p>
+    <label class="chk"><input type="checkbox" id="browser-scroll-enabled"><span data-i18n="browser_scroll.enabled"></span></label>
+    <label class="field">
+      <span data-i18n="browser_scroll.domains"></span>
+      <textarea id="browser-scroll-domains" rows="7" style="width:100%;resize:vertical;box-sizing:border-box;font:inherit" data-i18n-placeholder="browser_scroll.placeholder"></textarea>
+    </label>
+    <small class="hint" data-i18n="browser_scroll.privacy"></small>
+    <div class="knob-foot end">
+      <span id="browser-scroll-status" class="status"></span>
+      <button id="browser-scroll-save" class="primary" data-i18n="editor.save"></button>
     </div>
   </div>
 </dialog>

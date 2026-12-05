@@ -1,6 +1,15 @@
 {
   "name": "한국어",
   "strings": {
+    "browser_scroll.open": "자동 스크롤",
+    "browser_scroll.title": "브라우저 자동 스크롤",
+    "browser_scroll.enabled": "Scroll 자동 전환 사용",
+    "browser_scroll.domains": "대상 도메인 (한 줄에 하나)",
+    "browser_scroll.hint": "크로미움 브라우저의 활성 주소가 등록된 도메인이면 USB 노브를 Scroll로 전환합니다. 하위 도메인도 포함하며 벗어나면 이전 모드로 복귀합니다.",
+    "browser_scroll.placeholder": "example.com\n*.example.org",
+    "browser_scroll.privacy": "PC 로컬에만 저장합니다. 주소는 Git이나 노브로 전송하지 않습니다. 펌웨어 1.3.2a9 이상 필요.",
+    "browser_scroll.saved": "저장 완료. 자동 반영됩니다.",
+    "browser_scroll.failed": "주소 목록 읽기 또는 저장 실패. 입력을 확인하세요.",
     "app.already_running": "Desk agent 가 이미 실행 중입니다 (트레이 아이콘).",
     "tray.set": "세트: {name}",
     "tray.hotkey": "메뉴 키: {key}",

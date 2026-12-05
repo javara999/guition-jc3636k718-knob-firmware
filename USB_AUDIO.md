@@ -154,3 +154,18 @@ The analog jack load rating remains unverified. Disconnect headphones before
 flashing; start at a low volume into a suitable line input or headphone
 amplifier. Unity digital gain does not imply headphone drive capability.
 Build with the same patched USB library into knob/build/a8.
+
+### Browser auto scroll (1.3.2a9)
+
+PC Agent settings > Auto Scroll enables a local list of DNS domains
+(including subdomains). The foreground Chromium window's native address
+bar is read using Windows UI Automation. No browser extension, network
+request, keystroke injection or history collection is needed. If the
+address cannot be read, the match is false. Only the match bit (byte 9
+of the existing heartbeat) is sent over USB. The private domain list
+lives in browser-scroll.local.json, excluded from Git.
+The temporary Scroll mode restores the previous mode/page on leaving
+the matching site or loss of the agent; selecting a mode manually or
+changing the Scroll/Media page overrides automation until leaving the
+matching site. Timer, Toy, BT, pairing and open mode menus are protected.
+Firmware 1.3.2a9 and the updated PC Agent are both required.

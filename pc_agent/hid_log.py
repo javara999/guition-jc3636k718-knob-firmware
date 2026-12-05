@@ -80,7 +80,7 @@ def _rgb(c):
     return [(c >> 16) & 255, (c >> 8) & 255, c & 255]
 
 
-def volume_report(state, route=None, direct_control=False):
+def volume_report(state, route=None, direct_control=False, browser_scroll=False):
     """Backwards-compatible heartbeat; (percent, muted) or None."""
     r = [0] * 63
     r[:4] = [1, ord("V"), ord("L"), 1]
@@ -95,6 +95,7 @@ def volume_report(state, route=None, direct_control=False):
             raise ValueError("audio route")
         r[6:8] = [1, route]  # extension, old firmware ignores bytes 6..61
     r[8] = int(bool(direct_control and state is not None))
+    r[9] = int(bool(browser_scroll))  # local rule match, no URL is transmitted
     r[62] = sum(r[:62]) & 255
     return [REPORT_ID] + r
 

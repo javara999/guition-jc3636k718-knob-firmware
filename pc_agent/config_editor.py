@@ -25,6 +25,7 @@ import webview  # noqa: E402  (after the ssl stand-in)
 import cfgcheck
 import draw
 import hid_log
+import browser_scroll
 import i18n
 
 UI = paths.res("editor", "index.html")
@@ -120,6 +121,18 @@ class Api:
         self.loaded_mtime = _mtime()
         self.dirty = False
         return {"ok": True}
+
+    def browser_scroll_read(self):
+        try:
+            return {"ok": True, **browser_scroll.read_config(paths.data(browser_scroll.CONFIG))}
+        except (OSError, ValueError, TypeError, AttributeError):
+            return {"ok": False, "error": "Invalid local browser-scroll configuration"}
+
+    def browser_scroll_write(self, enabled, domains):
+        try:
+            return {"ok": True, **browser_scroll.save_config(paths.data(browser_scroll.CONFIG), enabled, domains)}
+        except (OSError, ValueError, TypeError):
+            return {"ok": False, "error": "Invalid domain list or unable to save local configuration"}
 
     def set_dirty(self, dirty):
         self.dirty = bool(dirty)
