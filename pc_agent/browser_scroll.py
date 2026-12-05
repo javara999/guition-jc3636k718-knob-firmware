@@ -17,6 +17,7 @@ BROWSERS = frozenset(("chrome.exe", "msedge.exe", "whale.exe", "brave.exe",
 CONFIG = "browser-scroll.local.json"
 ADDRESS_IDS = frozenset(("addressEditBox", "omnibox", "AddressBar", "address-bar"))
 ADDRESS_NAMES = frozenset(("Address and search bar", "Address bar", "Search or enter web address",
+                            "주소창 및 검색창",  # Whale (Korean)
                             "주소 및 검색 표시줄", "주소 및 검색창", "주소창", "주소 표시줄",
                             "주소 및 검색 바", "주소 또는 검색어 입력", "주소 및 검색",
                             "주소 검색창", "주소 및 검색어 입력", "주소 입력창"))

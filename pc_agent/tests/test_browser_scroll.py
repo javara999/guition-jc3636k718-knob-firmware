@@ -9,6 +9,20 @@ import hid_log
 
 
 class BrowserRuleTests(unittest.TestCase):
+    def test_whale_korean_address_bar(self):
+        from types import SimpleNamespace as N
+        root = N(Current=N(ControlType="Window"))
+        toolbar = N(Current=N(ControlType="ToolBar"), parent=root)
+        field = N(Current=N(AutomationId="view_1012",
+                            Name="주소창 및 검색창"),
+                  parent=toolbar)
+        reader = bs.AddressReader.__new__(bs.AddressReader)
+        reader.CT = N(Document="Document")
+        reader.walker = N(GetParent=lambda e: getattr(e, "parent", None))
+        self.assertTrue(reader._is_browser_address(field, root))
+        field.parent = N(Current=N(ControlType="Document"), parent=root)
+        self.assertFalse(reader._is_browser_address(field, root))
+
     def test_exact_domain_and_subdomains(self):
         for url in ("example.com", "https://app.example.com/path?q=1",
                     "http://EXAMPLE.COM:8080/", "a.b.example.com/"):
