@@ -15,7 +15,7 @@ from volume_sync import GUID, HRESULT, raw_ole32, _check, _method, _release, CLS
 
 CLSID_POLICY = GUID.parse("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9")
 IID_POLICY = GUID.parse("F8679F50-850A-41CF-9C72-430F290290C8")
-KNOB_NAME = "Desk Knob Audio"
+KNOB_NAMES = ("desk knob audio", "tinyusb uac1")
 ROLES = (0, 1)  # eConsole, eMultimedia; leave eCommunications alone
 UNAVAILABLE, PC, KNOB, ERROR = range(4)
 
@@ -36,6 +36,35 @@ raw_ole32.CoTaskMemFree.argtypes = [C.c_void_p]
 raw_ole32.CoTaskMemFree.restype = None
 raw_ole32.PropVariantClear.argtypes = [C.POINTER(PROPVARIANT)]
 raw_ole32.PropVariantClear.restype = HRESULT
+
+# An audio endpoint is a software devnode; its parent is the actual USB audio
+# interface. Walk to the composite device to identify the same physical knob
+# as the HID reader, independently of Windows' cached or renamed audio label.
+cfgmgr = C.WinDLL("cfgmgr32")
+cfgmgr.CM_Locate_DevNodeW.argtypes = [C.POINTER(C.c_uint32), C.c_wchar_p, C.c_ulong]
+cfgmgr.CM_Locate_DevNodeW.restype = C.c_uint32
+cfgmgr.CM_Get_Parent.argtypes = [C.POINTER(C.c_uint32), C.c_uint32, C.c_ulong]
+cfgmgr.CM_Get_Parent.restype = C.c_uint32
+cfgmgr.CM_Get_Device_IDW.argtypes = [C.c_uint32, C.c_wchar_p, C.c_ulong, C.c_ulong]
+cfgmgr.CM_Get_Device_IDW.restype = C.c_uint32
+
+
+def usb_parent_serial(endpoint_id):
+    node = C.c_uint32()
+    if cfgmgr.CM_Locate_DevNodeW(C.byref(node), chr(92).join(("SWD", "MMDEVAPI", endpoint_id)), 0):
+        return ""
+    for _ in range(12):
+        buf = C.create_unicode_buffer(512)
+        if cfgmgr.CM_Get_Device_IDW(node, buf, len(buf), 0):
+            break
+        parts = buf.value.upper().split("\\")
+        if len(parts) == 3 and parts[:2] == ["USB", "VID_303A&PID_1001"]:
+            return parts[2].replace(":", "")
+        parent = C.c_uint32()
+        if cfgmgr.CM_Get_Parent(C.byref(parent), node, 0):
+            break
+        node = parent
+    return ""
 
 
 @contextlib.contextmanager
@@ -118,7 +147,8 @@ def snapshot():
                 dev = C.c_void_p()
                 _check(_method(coll, 4, HRESULT, C.c_uint, C.POINTER(C.c_void_p))(coll, i, C.byref(dev)))
                 try:
-                    active[device_id(dev)] = device_name(dev)
+                    key = device_id(dev)
+                    active[key] = (*device_name(dev), usb_parent_serial(key))
                 finally:
                     _release(dev)
         finally:
@@ -126,12 +156,22 @@ def snapshot():
         return defaults(enumerator), active
 
 
-def knob_ids(active):
-    expected = KNOB_NAME.casefold()
-    return [key for key, (name, adapter) in active.items()
-            if adapter.strip().casefold() == expected
-            or name.strip().casefold() == expected
-            or name.strip().casefold().endswith("(" + expected + ")")]
+def knob_ids(active, serial=None):
+    """Select a render endpoint on the attached knob, not just a name match."""
+    expected = str(serial or "").upper().replace(":", "")
+    found = []
+    for key, (name, adapter, usb_serial) in active.items():
+        if not usb_serial:
+            continue
+        if expected:
+            if usb_serial.upper() == expected:
+                found.append(key)
+            continue
+        names = (name.strip().casefold(), adapter.strip().casefold())
+        if any(n == alias or n.endswith("(" + alias + ")")
+               for n in names for alias in KNOB_NAMES):
+            found.append(key)
+    return found
 
 
 def change_defaults(before, after, active):
@@ -183,9 +223,9 @@ class AudioRouter:
         os.replace(tmp, self.path)
         self.previous = devices
 
-    def status(self, usb=True):
+    def status(self, usb=True, serial=None):
         before, active = snapshot()
-        targets = knob_ids(active)
+        targets = knob_ids(active, serial)
         # Keep last normal output even when the knob is initially absent.
         if all(x in active and x not in targets for x in before):
             self._remember(before)
@@ -195,13 +235,13 @@ class AudioRouter:
             return ERROR
         return KNOB if before[0] == targets[0] else PC
 
-    def toggle(self, usb=True):
+    def toggle(self, usb=True, serial=None):
         self.error_until = 0
         try:
             before, active = snapshot()
-            targets = knob_ids(active)
+            targets = knob_ids(active, serial)
             if not usb or len(targets) != 1:
-                raise OSError("Desk Knob Audio is not a unique active USB playback endpoint")
+                raise OSError("No unique active playback endpoint on the connected USB knob")
             target = targets[0]
             if before[0] == target:
                 after = tuple(self.previous[i] if old == target else old for i, old in enumerate(before))

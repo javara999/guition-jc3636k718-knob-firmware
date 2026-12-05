@@ -60,6 +60,7 @@ class Dial:
                 continue
             h, info = connection
             usb = info.get("bus_type") == 1
+            usb_serial = info.get("serial_number") if usb else None
             said_wait = False
             print("[agent] knob connected", flush=True)
             self._set_connected(True)
@@ -90,7 +91,7 @@ class Dial:
                     if now - last_route_poll >= 1.0:
                         last_route_poll = now
                         try:
-                            route = router.status(usb)
+                            route = router.status(usb, usb_serial)
                             route_error = False
                         except (OSError, ValueError) as e:
                             route = audio_route.ERROR
@@ -117,7 +118,7 @@ class Dial:
                         continue
                     last_seq = seq
                     if kind == hid_log.EV_AUDIO_TOGGLE:
-                        route = router.toggle(usb)
+                        route = router.toggle(usb, usb_serial)
                         last_poll = 0.0
                         last_route_poll = 0.0
                         last_state = object()

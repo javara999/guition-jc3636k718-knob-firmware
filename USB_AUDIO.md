@@ -92,3 +92,13 @@ play/pause HID key also works on BLE and without the agent. Knob movement,
 mute, swipes, menu entry, and link/mode changes cancel a pending single tap.
 All earlier a3 USB descriptor fixes and route-state feedback are retained.
 Build with the same patched USB library as a3, using output-dir knob/build/a4.
+
+### Windows endpoint identification fix (PC Agent only)
+
+Windows can retain the old TinyUSB UAC1 adapter name. Identify the physical
+USB composite device via its PnP parent chain and match the serial number
+reported by HID. The preferred display name is Desk Knob Audio, but cached
+or user-edited audio endpoint names no longer prevent switching. If HID does
+not report a serial, require an unambiguous ESP32 USB endpoint with a known
+audio name. Windows playback-device names can be edited via Sound settings
+or the General tab of the endpoint properties in mmsys.cpl.

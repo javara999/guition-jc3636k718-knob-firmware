@@ -16,9 +16,9 @@ class RouteTests(unittest.TestCase):
         self.router = ar.AudioRouter(self.path)
         self.normal = ("speakers", "other")
         self.current = self.normal
-        self.active = {"speakers": ("Speakers", "High Definition Audio"),
-                       "other": ("Monitor", "HDMI"),
-                       "knob": ("Headphones (Desk Knob Audio)", "Desk Knob Audio")}
+        self.active = {"speakers": ("Speakers", "High Definition Audio", ""),
+                       "other": ("Monitor", "HDMI", ""),
+                       "knob": ("Headphones (TinyUSB UAC1)", "TinyUSB UAC1", "44BD8D6E411C")}
         self.calls = []
         self.snap = patch.object(ar, "snapshot", side_effect=lambda: (self.current, self.active))
         self.change = patch.object(ar, "change_defaults", side_effect=self.change_defaults)
@@ -53,6 +53,18 @@ class RouteTests(unittest.TestCase):
     def test_ambiguous_endpoint(self):
         self.active["knob2"] = self.active["knob"]
         self.assertEqual(self.router.toggle(), ar.ERROR)
+        self.assertFalse(self.calls)
+
+    def test_physical_serial_match_ignores_cached_name(self):
+        self.active["knob"] = ("Custom Headphones", "Renamed device", "44BD8D6E411C")
+        self.active["other_knob"] = ("Headphones (TinyUSB UAC1)", "TinyUSB UAC1", "123456789ABC")
+        self.active["fake"] = ("Headphones (TinyUSB UAC1)", "TinyUSB UAC1", "")
+        self.assertEqual(ar.knob_ids(self.active, "44:BD:8D:6E:41:1C"), ["knob"])
+        self.assertEqual(self.router.toggle(True, "44BD8D6E411C"), ar.KNOB)
+        self.assertEqual(self.router.toggle(True, "44BD8D6E411C"), ar.PC)
+
+    def test_wrong_usb_serial_refuses_switch(self):
+        self.assertEqual(self.router.toggle(True, "OTHER_SERIAL"), ar.ERROR)
         self.assertFalse(self.calls)
 
     def test_bluetooth_cannot_switch(self):
