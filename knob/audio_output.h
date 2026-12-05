@@ -15,7 +15,7 @@ static constexpr int AUDIO_ATTENUATION = 32; // conservative ~-30 dB for bench t
 static USBAudioCard audio_card(AUDIO_RATE, UAC_BPS_16, UAC_SPK_STEREO, UAC_MIC_NONE);
 static I2SClass audio_i2s;
 static std::atomic<uint32_t> audio_last_pcm{0};
-static bool audio_ready = false;
+static std::atomic<bool> audio_ready{false};
 static bool audio_enabled = false;
 
 static void audio_pcm(void *data, uint16_t len) {

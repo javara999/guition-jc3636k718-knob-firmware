@@ -44,3 +44,40 @@ vendor HID descriptor and a backward-compatible heartbeat. The numeric gauge
 is cleared after 2.5 seconds without valid telemetry. The agent reads volume
 only; it does not change the default audio endpoint. Volume keys and play/pause
 continue to work without the agent; other modes and the idle face are unchanged.
+
+## PC/3.5mm output switching and UAC1 composite fix (1.3.2a3)
+
+Windows enumerated the original AudioControl and AudioStreaming interfaces as
+separate broken devices (Code 10). Arduino-ESP32 3.3.10 UAC1 playback lacks an
+Interface Association Descriptor in its composite configuration. See
+https://github.com/espressif/arduino-esp32/issues/12996 and Microsoft's USB IAD
+documentation. The project now builds with an isolated USB library copy:
+the stereo speaker function receives an 8-byte IAD and matching descriptor
+length, and its interface name is Desk Knob Audio. The installed core remains
+unchanged.
+
+Build this version using the patched library, not the unpatched build command
+above. For the existing Windows build environment:
+
+```powershell
+cd E:\00_AI\guition-jc3636k718-knob-firmware
+C:\ESP32-Knob\.venv\Scripts\python.exe tools\patch_uac1.py C:\ESP32-Knob\arduino\data\packages\esp32\hardware\esp32\3.3.10\libraries\USB C:\ESP32-Knob\patched-libs\USB
+C:\ESP32-Knob\tools\arduino-cli.exe --config-file C:\ESP32-Knob\arduino-cli.yaml compile --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=default,UploadMode=cdc,FlashMode=qio,FlashSize=16M,PartitionScheme=custom,PSRAM=opi --library C:/ESP32-Knob/patched-libs/USB --output-dir knob/build/a3 knob
+```
+
+The PC Volume page now requests a route toggle on a short tap (USB only).
+Play/pause remains available on the Media page; rotation and mute stay intact.
+The PC Agent selects the unique active Desk Knob Audio render endpoint and
+remembers/restores the previous console and multimedia render endpoints.
+Communication defaults and app-specific device overrides are not modified.
+Windows default switching uses undocumented IPolicyConfig; the Agent checks
+the result and refuses to switch to an unavailable or ambiguous endpoint.
+The display reflects Windows routing: PC, 3.5mm, USB not ready or Route error.
+No switch is made on Agent startup. The last normal output is stored under
+the interactive user's LocalAppData/desk_agent/audio-route.json so restarting
+the Agent does not lose the original route. No automatic jack detection is
+implemented. This build still needs Windows enumeration and actual high-
+impedance line-output tests; do not plug in low-impedance headphones until
+the hardware has been verified. The conservative bench attenuation remains.
+
+Agent tests: python -m unittest discover -s pc_agent/tests -v

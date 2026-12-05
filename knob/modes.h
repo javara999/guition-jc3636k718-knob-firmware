@@ -15,7 +15,7 @@
 
 // The value is stored in NVS ("mode") - keep the numbers
 enum ModeKind : uint8_t {
-  MODE_PC_VOLUME = 0,   // turn = volume keys (1 key per detent, 2% on Windows), tap = play/pause, speaker icon = mute
+  MODE_PC_VOLUME = 0,   // turn = volume keys (1 key per detent, 2% on Windows), tap = audio output toggle, speaker icon = mute
   MODE_SCROLL    = 1,   // turn = mouse wheel (vertical or horizontal), tap = switch axis, bottom button = accel / fine
   MODE_TIMER     = 2,   // turn = set minutes (while stopped), tap = start/pause. LED ring = remaining time
   MODE_HTTP      = 3,   // KNOB_WIFI only: turn / tap = HTTP POST to HTTP_URL (secrets.h). No USB input is sent
@@ -124,6 +124,7 @@ static const int N_MODES = sizeof(MODES) / sizeof(MODES[0]);
 #define AGENT_EV_TAP        2           // delta = 0
 #define AGENT_EV_SWIPE      3           // delta = +1 finger moved left (next set), -1 right (previous set). The agent picks the set
 #define AGENT_EV_SWIPE_V    4           // vertical swipe: delta = +1 finger moved up, -1 down. Meaning is the agent's (down = one step back, up = close all)
+#define AGENT_EV_AUDIO_TOGGLE 6         // PC Volume tap (USB only): toggle Windows default playback
 #define AGENT_EV_SETTINGS   5           // 1.3.0: settings reply (only after an Out 2/3, so older agents never get it)
 // "Agent alive": the PC agent sends an output report every second. Nothing for this long -> grey "Radial (no agent)".
 // The knob never looks at the content - it only notes that something arrived (screen colour only, no input is made from it)

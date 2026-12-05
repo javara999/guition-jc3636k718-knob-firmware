@@ -9,6 +9,8 @@ struct PcVolumeState {
   uint8_t level = 0;
   bool valid = false;
   bool muted = false;
+  bool route_supported = false;
+  uint8_t route = 0;
 };
 
 static constexpr uint32_t PC_VOLUME_TIMEOUT_MS = 2500;
@@ -21,6 +23,8 @@ static inline bool pc_volume_decode(const uint8_t *r, uint32_t now, PcVolumeStat
   state.level = r[4];
   state.valid = (r[5] & 1) != 0;
   state.muted = (r[5] & 2) != 0;
+  state.route_supported = r[6] == 1 && r[7] <= 3;
+  state.route = state.route_supported ? r[7] : 0;
   return true;
 }
 

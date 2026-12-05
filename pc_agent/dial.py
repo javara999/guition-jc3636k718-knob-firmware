@@ -18,6 +18,7 @@ from ctypes import wintypes as W
 
 import hid_log
 import volume_sync
+import audio_route
 import menu
 from overlay import user32
 
@@ -48,14 +49,17 @@ class Dial:
     # ---- reader thread: only queues + wakes the window thread ----
     def _hid_thread(self):
         said_wait = False
+        router = audio_route.AudioRouter()
         while True:
-            h = hid_log.open_knob()
-            if h is None:
+            connection = hid_log.open_knob(return_info=True)
+            if connection is None:
                 if not said_wait:
                     print("[agent] knob not found - waiting (USB or Bluetooth; Radial mode needs no setup)", flush=True)
                     said_wait = True
                 time.sleep(2)
                 continue
+            h, info = connection
+            usb = info.get("bus_type") == 1
             said_wait = False
             print("[agent] knob connected", flush=True)
             self._set_connected(True)
@@ -65,6 +69,9 @@ class Dial:
             last_state = object()
             state = None
             volume_error = False
+            route = audio_route.UNAVAILABLE
+            last_route_poll = 0.0
+            route_error = False
             try:
                 while True:
                     now = time.monotonic()
@@ -80,11 +87,22 @@ class Dial:
                             if not volume_error:
                                 print(f"[volume] endpoint unavailable: {e}", flush=True)
                             volume_error = True
+                    if now - last_route_poll >= 1.0:
+                        last_route_poll = now
+                        try:
+                            route = router.status(usb)
+                            route_error = False
+                        except (OSError, ValueError) as e:
+                            route = audio_route.ERROR
+                            if not route_error:
+                                print(f"[route] status unavailable: {e}", flush=True)
+                            route_error = True
                     # Changes go immediately; unchanged values refresh every second.
-                    if state != last_state or now - last_beat >= ALIVE_EVERY_S:
+                    current = (state, route)
+                    if current != last_state or now - last_beat >= ALIVE_EVERY_S:
                         last_beat = now
-                        h.write(hid_log.volume_report(state))
-                        last_state = state
+                        h.write(hid_log.volume_report(state, route))
+                        last_state = current
                     data = h.read(64, 100)
                     if not data:
                         continue
@@ -98,6 +116,12 @@ class Dial:
                     if seq == last_seq:
                         continue
                     last_seq = seq
+                    if kind == hid_log.EV_AUDIO_TOGGLE:
+                        route = router.toggle(usb)
+                        last_poll = 0.0
+                        last_route_poll = 0.0
+                        last_state = object()
+                        continue
                     self.events.put((kind, delta, time.perf_counter()))
                     user32.PostMessageW(self.hwnd, WM_APP_DIAL, 0, 0)
             except OSError as e:

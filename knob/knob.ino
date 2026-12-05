@@ -45,7 +45,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.3.2a2"
+#define FW_VERSION "1.3.2a3"
 #define KNOB_WIFI 0             // 1 = Wi-Fi + HTTP mode (needs secrets.h)
 
 #include <lvgl.h>
@@ -1402,9 +1402,14 @@ static void volume_draw() {
     lv_obj_remove_flag(vol_value, LV_OBJ_FLAG_HIDDEN);
     lv_label_set_text_fmt(vol_value, "%u", (unsigned)state->level);
     lv_obj_set_style_text_color(vol_value, lv_color_hex(state->muted ? 0x969696 : 0xFFFFFF), 0);
-    lv_label_set_text(vol_status, state->muted ? "%  |  MUTED" : "%");
+    const char *route = !usb_live() ? "BT / USB only" :
+                        !state->route_supported ? "Update Agent" :
+                        state->route == 2 ? "3.5mm" : state->route == 1 ? "PC" :
+                        state->route == 3 ? "Route error" : "USB not ready";
+    lv_label_set_text_fmt(vol_status, "%s | %s", state->muted ? "MUTE" : "%", route);
     lv_arc_set_angles(arc, 0, (state->level * 270U + 50U) / 100U);
-    lv_obj_set_style_arc_color(arc, lv_color_hex(state->muted ? 0x6B6B6B : RING_PC_FLASH), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(arc, lv_color_hex(state->muted ? 0x6B6B6B :
+                              usb_live() && state->route_supported && state->route == 2 ? 0x3FBFB2 : RING_PC_FLASH), LV_PART_INDICATOR);
     lv_obj_set_style_arc_opa(arc, state->level ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_INDICATOR);
     lv_obj_set_style_text_color(mute_icon, lv_color_hex(state->muted ? 0xFFFFFF : 0x8a8a8a), 0);
   } else {
@@ -1419,7 +1424,9 @@ static void volume_tick() {
   if (!usb_live()) pc_volume_usb.valid = false;
   if (!bt_ready) pc_volume_ble.valid = false;
   const PcVolumeState *state = volume_live_state();
-  const int sig = state ? (int)state->level + (state->muted ? 101 : 0) : (agent_alive() ? -2 : -1);
+  const int sig = state ? (int)state->level + (state->muted ? 128 : 0) +
+                  (state->route_supported ? 256 : 0) + 512 * state->route +
+                  (usb_live() ? 2048 : 0) : (agent_alive() ? -2 : -1);
   static int last = -3;
   if (sig != last) {
     last = sig;
@@ -2055,7 +2062,23 @@ static void tap_cb(lv_event_t *e) {
     // tap comes, and a short tap during the redraw was never seen (Radial -> Scroll failed about half the time)
     led_flash();
     return;
-  } else if (kind == MODE_PC_VOLUME || kind == MODE_MEDIA) {
+  } else if (kind == MODE_PC_VOLUME) {
+    // Only a deliberate touch on a USB-connected volume page requests a route change.
+    // The agent reports the actual Windows default, so no optimistic UI or blind switch.
+    static uint32_t last_route_tap = 0;
+    uint32_t now = millis();
+    const PcVolumeState *state = volume_live_state();
+    if (usb_live() && state && state->route_supported &&
+        (!last_route_tap || now - last_route_tap >= 500)) {
+      last_route_tap = now;
+      bool ok = agent_send(AGENT_EV_AUDIO_TOGGLE, 0);
+      DLog.printf("[audio] route toggle %s\n", ok ? "sent" : "failed");
+    } else {
+      DLog.println("[audio] route toggle unavailable");
+    }
+    led_flash();
+    return;
+  } else if (kind == MODE_MEDIA) {
     bool ok = hid_send(CONSUMER_CONTROL_PLAY_PAUSE);
     DLog.printf("[hid] play/pause %s\n", ok ? "sent" : "no usb/bt");
   } else if (kind == MODE_HTTP) {
@@ -2762,6 +2785,7 @@ void setup() {
   AgentHID.begin();
   USB.onEvent(usb_event_cb);
   USB.productName("Desk Knob Audio");
+  USB.firmwareVersion(0x0103);  // new UAC1 composite descriptor revision
   bool audio_ok = audio_start();
   USB.begin();
   Serial.begin(115200);
