@@ -7,7 +7,7 @@ This local fork of leeyj/guition-jc3636k718-knob-firmware adds USB Audio Class p
 - Target: Guition JC3636K718 family (ESP32-S3, 16 MB flash, 8 MB OPI PSRAM).
 - Candidate PCM5100A I2S pins, based on the JC3636K718C reference: BCLK GPIO3, LRCLK GPIO45, DOUT GPIO42, active-high DAC unmute GPIO46. Confirm exact board revision before flashing.
 - USB UAC1 playback only: 48 kHz, stereo, 16-bit PCM; no microphone endpoint, no Bluetooth audio.
-- Host volume and mute applied in software; fixed 1/4 amplitude ceiling (about -12 dB, from 1.3.2a5; earlier builds used 1/32). DAC remains muted when the USB link is inactive or PCM is absent. This ceiling is not a substitute for hardware load protection.
+- Host volume and mute applied in software; fixed -3 dB digital amplitude ceiling (approximately 70.8%, from 1.3.2a7; a5/a6 used 25%, earlier builds used 1/32). DAC remains muted when the USB link is inactive or PCM is absent. This ceiling is not a substitute for hardware load protection.
 - PCM5100A is a line-output DAC rated for loads >= 1 kOhm. Use a high-impedance line input or external headphone amplifier for initial tests. Do not attach low-impedance headphones directly until the actual jack and buffer circuit are verified.
 - No automatic jack detection is implemented; GPIO46 is a DAC mute signal, not an insertion detector. Select the USB playback device in Windows. The output path and all existing HID/BLE/UI functionality require device testing.
 - References: https://github.com/MichalZaniewicz/esphome-guition-jc3636k718c-va and https://www.ti.com/product/PCM5100A
@@ -130,3 +130,15 @@ retain ordinary HID volume/mute keys. Capability is negotiated using byte 8
 of the existing heartbeat; event kinds 7 and 8 carry volume step and mute.
 This build includes the a5 output level adjustment.
 Build with the same patched USB library into knob/build/a6.
+
+### Output level adjustment (1.3.2a7)
+
+Per user request, increase the PCM ceiling to -3 dB using a Q15 gain
+of 23198/32768. This is approximately 70.8% of the original amplitude,
+2.832 times the a6 level (+9.04 dB). Host volume and mute remain applied.
+Use 32-bit intermediate multiplication and signed division for both
+channels; no digital clipping occurs from the attenuation.
+The actual analog jack load rating is still unverified. Disconnect
+headphones before flashing; test at low volume with a verified suitable
+load or an external headphone amplifier. This is not a hardware current limit.
+Build with the same patched USB library into knob/build/a7.

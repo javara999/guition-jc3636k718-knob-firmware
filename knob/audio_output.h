@@ -11,7 +11,7 @@ static constexpr int AUDIO_LRCLK = 45;
 static constexpr int AUDIO_DOUT = 42;
 static constexpr int AUDIO_ENABLE = 46;
 static constexpr uint32_t AUDIO_RATE = 48000;
-static constexpr int AUDIO_ATTENUATION = 4; // -12 dB ceiling; +18 dB versus initial bench build
+static constexpr int32_t AUDIO_GAIN_Q15 = 23198; // -3 dB ceiling (0.70795 amplitude)
 static USBAudioCard audio_card(AUDIO_RATE, UAC_BPS_16, UAC_SPK_STEREO, UAC_MIC_NONE);
 static I2SClass audio_i2s;
 static std::atomic<uint32_t> audio_last_pcm{0};
@@ -24,7 +24,7 @@ static void audio_pcm(void *data, uint16_t len) {
   audio_card.applyVolume(data, len);
   auto *samples = static_cast<int16_t *>(data);
   for (size_t i = 0; i < len / sizeof(int16_t); ++i) {
-    samples[i] = static_cast<int16_t>(samples[i] / AUDIO_ATTENUATION);
+    samples[i] = static_cast<int16_t>((static_cast<int32_t>(samples[i]) * AUDIO_GAIN_Q15) / 32768);
   }
   if (audio_i2s.write(static_cast<const uint8_t *>(data), len) == len) {
     audio_last_pcm.store(millis() | 1U, std::memory_order_relaxed);
