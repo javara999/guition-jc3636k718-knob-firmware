@@ -7,7 +7,7 @@ This local fork of leeyj/guition-jc3636k718-knob-firmware adds USB Audio Class p
 - Target: Guition JC3636K718 family (ESP32-S3, 16 MB flash, 8 MB OPI PSRAM).
 - Candidate PCM5100A I2S pins, based on the JC3636K718C reference: BCLK GPIO3, LRCLK GPIO45, DOUT GPIO42, active-high DAC unmute GPIO46. Confirm exact board revision before flashing.
 - USB UAC1 playback only: 48 kHz, stereo, 16-bit PCM; no microphone endpoint, no Bluetooth audio.
-- Host volume and mute applied in software; experimental fixed 1/32 amplitude ceiling (about -30 dB). DAC remains muted when the USB link is inactive or PCM is absent. This ceiling is not a substitute for hardware load protection.
+- Host volume and mute applied in software; fixed 1/4 amplitude ceiling (about -12 dB, from 1.3.2a5; earlier builds used 1/32). DAC remains muted when the USB link is inactive or PCM is absent. This ceiling is not a substitute for hardware load protection.
 - PCM5100A is a line-output DAC rated for loads >= 1 kOhm. Use a high-impedance line input or external headphone amplifier for initial tests. Do not attach low-impedance headphones directly until the actual jack and buffer circuit are verified.
 - No automatic jack detection is implemented; GPIO46 is a DAC mute signal, not an insertion detector. Select the USB playback device in Windows. The output path and all existing HID/BLE/UI functionality require device testing.
 - References: https://github.com/MichalZaniewicz/esphome-guition-jc3636k718c-va and https://www.ti.com/product/PCM5100A
@@ -78,7 +78,7 @@ the interactive user's LocalAppData/desk_agent/audio-route.json so restarting
 the Agent does not lose the original route. No automatic jack detection is
 implemented. This build still needs Windows enumeration and actual high-
 impedance line-output tests; do not plug in low-impedance headphones until
-the hardware has been verified. The conservative bench attenuation remains.
+the hardware has been verified. The output amplitude ceiling is retained (see the version-specific notes below).
 
 Agent tests: python -m unittest discover -s pc_agent/tests -v
 
@@ -102,3 +102,15 @@ or user-edited audio endpoint names no longer prevent switching. If HID does
 not report a serial, require an unambiguous ESP32 USB endpoint with a known
 audio name. Windows playback-device names can be edited via Sound settings
 or the General tab of the endpoint properties in mmsys.cpl.
+
+### Output level adjustment (1.3.2a5)
+
+The initial bench build divided all PCM samples by 32 after applying the
+host volume and mute. Reduce this divisor to 4, increasing the digital
+output amplitude by 8x (approximately +18 dB) while retaining 12 dB
+of digital attenuation. Windows volume/mute controls still apply.
+This is not a headphone current limit; the actual analog jack and load
+capability remain to be verified. Disconnect headphones for the flash,
+set the knob playback endpoint to a low volume, and test with a suitable
+high-impedance line input or external headphone amplifier first.
+Build with the existing patched USB library into knob/build/a5.

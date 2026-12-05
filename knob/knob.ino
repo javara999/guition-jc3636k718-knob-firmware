@@ -45,7 +45,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.3.2a4"
+#define FW_VERSION "1.3.2a5"
 #define KNOB_WIFI 0             // 1 = Wi-Fi + HTTP mode (needs secrets.h)
 
 #include <lvgl.h>
@@ -2834,7 +2834,7 @@ void setup() {
       esp_core_dump_image_erase();
     }
   }
-  DLog.printf("[audio] USB stereo 48kHz/16bit I2S %s (bench -30dB)\n", audio_ok ? "ok" : "FAILED");
+  DLog.printf("[audio] USB stereo 48kHz/16bit I2S %s (ceiling -12dB)\n", audio_ok ? "ok" : "FAILED");
   batlog_boot();
   if (woke_by_hand) touch_swallow = true;        // the waking finger only wakes
 

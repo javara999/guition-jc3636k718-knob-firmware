@@ -11,7 +11,7 @@ static constexpr int AUDIO_LRCLK = 45;
 static constexpr int AUDIO_DOUT = 42;
 static constexpr int AUDIO_ENABLE = 46;
 static constexpr uint32_t AUDIO_RATE = 48000;
-static constexpr int AUDIO_ATTENUATION = 32; // conservative ~-30 dB for bench test
+static constexpr int AUDIO_ATTENUATION = 4; // -12 dB ceiling; +18 dB versus initial bench build
 static USBAudioCard audio_card(AUDIO_RATE, UAC_BPS_16, UAC_SPK_STEREO, UAC_MIC_NONE);
 static I2SClass audio_i2s;
 static std::atomic<uint32_t> audio_last_pcm{0};
@@ -20,7 +20,7 @@ static bool audio_enabled = false;
 
 static void audio_pcm(void *data, uint16_t len) {
   if (!audio_ready || len == 0 || (len % 4) != 0) return;
-  // Host volume and mute, plus a fixed bench-test safety ceiling.
+  // Host volume and mute, plus a fixed output amplitude ceiling.
   audio_card.applyVolume(data, len);
   auto *samples = static_cast<int16_t *>(data);
   for (size_t i = 0; i < len / sizeof(int16_t); ++i) {
