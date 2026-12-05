@@ -114,3 +114,19 @@ capability remain to be verified. Disconnect headphones for the flash,
 set the knob playback endpoint to a low volume, and test with a suitable
 high-impedance line input or external headphone amplifier first.
 Build with the existing patched USB library into knob/build/a5.
+
+### Default playback endpoint volume control (1.3.2a6)
+
+For USB with a compatible PC Agent, rotary steps and the mute button send
+explicit endpoint commands rather than Consumer Control volume keys.
+The agent resolves the current default eConsole render endpoint for both
+control and telemetry. Each detent changes its master scalar by 2 percentage
+points, clamped to 0..100. Mute is handled on the same endpoint; adjusting
+volume does not explicitly unmute. The LCD uses confirmed read-back.
+Communication and application-specific endpoint routes are not altered.
+The Windows hardware-key volume overlay is not guaranteed for direct
+endpoint adjustment. Older agents, BLE and disconnected-agent operation
+retain ordinary HID volume/mute keys. Capability is negotiated using byte 8
+of the existing heartbeat; event kinds 7 and 8 carry volume step and mute.
+This build includes the a5 output level adjustment.
+Build with the same patched USB library into knob/build/a6.

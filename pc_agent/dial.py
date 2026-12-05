@@ -99,10 +99,10 @@ class Dial:
                                 print(f"[route] status unavailable: {e}", flush=True)
                             route_error = True
                     # Changes go immediately; unchanged values refresh every second.
-                    current = (state, route)
+                    current = (state, route, usb and state is not None)
                     if current != last_state or now - last_beat >= ALIVE_EVERY_S:
                         last_beat = now
-                        h.write(hid_log.volume_report(state, route))
+                        h.write(hid_log.volume_report(state, route, direct_control=current[2]))
                         last_state = current
                     data = h.read(64, 100)
                     if not data:
@@ -122,6 +122,21 @@ class Dial:
                         last_poll = 0.0
                         last_route_poll = 0.0
                         last_state = object()
+                        continue
+                    if kind in (hid_log.EV_VOLUME_STEP, hid_log.EV_VOLUME_MUTE):
+                        # These are explicit USB volume requests, not Radial events.
+                        if usb:
+                            try:
+                                state = (volume_sync.step_volume(delta) if kind == hid_log.EV_VOLUME_STEP
+                                         else volume_sync.toggle_mute())
+                                volume_error = False
+                                print(f"[volume] endpoint {state[0]}% mute={state[1]}", flush=True)
+                            except (OSError, ValueError) as e:
+                                state = None
+                                volume_error = True
+                                print(f"[volume] control failed: {e}", flush=True)
+                            last_poll = time.monotonic()
+                            last_state = object()  # immediate confirmed telemetry on next loop
                         continue
                     self.events.put((kind, delta, time.perf_counter()))
                     user32.PostMessageW(self.hwnd, WM_APP_DIAL, 0, 0)

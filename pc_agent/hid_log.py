@@ -59,6 +59,8 @@ def parse(data):
 # The knob checks everything and keeps the values (its NVS); it never takes keys or actions, and BT cannot be hidden.
 EV_SETTINGS = 5
 EV_AUDIO_TOGGLE = 6
+EV_VOLUME_STEP = 7
+EV_VOLUME_MUTE = 8
 SET_READ, SET_WRITE = 2, 3
 SET_FMT = 1
 SET_MAX = 16
@@ -78,7 +80,7 @@ def _rgb(c):
     return [(c >> 16) & 255, (c >> 8) & 255, c & 255]
 
 
-def volume_report(state, route=None):
+def volume_report(state, route=None, direct_control=False):
     """Backwards-compatible heartbeat; (percent, muted) or None."""
     r = [0] * 63
     r[:4] = [1, ord("V"), ord("L"), 1]
@@ -92,6 +94,7 @@ def volume_report(state, route=None):
         if route not in (0, 1, 2, 3):
             raise ValueError("audio route")
         r[6:8] = [1, route]  # extension, old firmware ignores bytes 6..61
+    r[8] = int(bool(direct_control and state is not None))
     r[62] = sum(r[:62]) & 255
     return [REPORT_ID] + r
 

@@ -45,7 +45,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.3.2a5"
+#define FW_VERSION "1.3.2a6"
 #define KNOB_WIFI 0             // 1 = Wi-Fi + HTTP mode (needs secrets.h)
 
 #include <lvgl.h>
@@ -1392,6 +1392,16 @@ static const PcVolumeState *volume_live_state() {
   const PcVolumeState &state = usb_live() ? pc_volume_usb : pc_volume_ble;
   return (usb_live() || bt_ready) && pc_volume_fresh(state, millis()) ? &state : nullptr;
 }
+static bool volume_agent_control() {
+  const PcVolumeState *state = volume_live_state();
+  return usb_live() && state && state->direct_control;
+}
+static bool volume_send_steps(int8_t steps) {
+  // Never send both paths for one detent. Legacy/no-agent/BT retains HID.
+  if (volume_agent_control()) return agent_send(AGENT_EV_VOLUME_STEP, steps);
+  return hid_send(steps > 0 ? CONSUMER_CONTROL_VOLUME_INCREMENT :
+                  CONSUMER_CONTROL_VOLUME_DECREMENT, abs((int)steps) * VOL_KEYS_PER_STEP);
+}
 static void volume_draw() {
   const PcVolumeState *state = volume_live_state();
   lv_anim_delete(arc, ring_fade_cb);
@@ -2137,7 +2147,7 @@ static void mute_cb(lv_event_t *e) {
   lv_event_stop_bubbling(e);                 // do not also trigger the screen tap (play/pause)
   if (tap_during_knob("mute")) return;
   if (tap_clears_alert()) return;
-  bool ok = hid_send(CONSUMER_CONTROL_MUTE);
+  bool ok = volume_agent_control() ? agent_send(AGENT_EV_VOLUME_MUTE, 0) : hid_send(CONSUMER_CONTROL_MUTE);
   ring_flash(0);
   DLog.printf("[hid] mute %s\n", ok ? "sent" : "no usb/bt");
 }
@@ -3002,7 +3012,7 @@ void loop() {
     } else {
       bool ok = true;
       if (kind == MODE_PC_VOLUME)
-        ok = hid_send(dir > 0 ? CONSUMER_CONTROL_VOLUME_INCREMENT : CONSUMER_CONTROL_VOLUME_DECREMENT, n * VOL_KEYS_PER_STEP);
+        ok = volume_send_steps((int8_t)(dir * n));
       else if (kind == MODE_HTTP) {
 #if KNOB_WIFI
         portENTER_CRITICAL(&http_mux);

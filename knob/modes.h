@@ -124,6 +124,8 @@ static const int N_MODES = sizeof(MODES) / sizeof(MODES[0]);
 #define AGENT_EV_TAP        2           // delta = 0
 #define AGENT_EV_SWIPE      3           // delta = +1 finger moved left (next set), -1 right (previous set). The agent picks the set
 #define AGENT_EV_SWIPE_V    4           // vertical swipe: delta = +1 finger moved up, -1 down. Meaning is the agent's (down = one step back, up = close all)
+#define AGENT_EV_VOLUME_STEP 7          // signed detents; control the actual default endpoint
+#define AGENT_EV_VOLUME_MUTE 8          // toggle mute on that same endpoint
 #define AGENT_EV_AUDIO_TOGGLE 6         // Volume double tap (USB only): toggle Windows default playback
 #define AGENT_EV_SETTINGS   5           // 1.3.0: settings reply (only after an Out 2/3, so older agents never get it)
 // "Agent alive": the PC agent sends an output report every second. Nothing for this long -> grey "Radial (no agent)".

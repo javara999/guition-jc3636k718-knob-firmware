@@ -1,8 +1,9 @@
-"""Read Windows' current default playback endpoint (Core Audio, read-only).
+"""Read and control Windows' current default playback endpoint (Core Audio).
 
 No extra dependencies. Create and release COM interfaces on the HID worker
 thread, querying the endpoint each time so default device changes are followed.
 """
+import contextlib
 import ctypes as C
 import uuid
 from ctypes import wintypes as W
@@ -49,8 +50,9 @@ def _release(obj):
         _method(obj, 2, C.c_ulong)(obj)
 
 
-def read_volume():
-    """Return (0..100, muted), or raise OSError if no endpoint is available."""
+@contextlib.contextmanager
+def default_endpoint_volume():
+    """Resolve the current eConsole playback endpoint once for each operation."""
     enumerator, device, endpoint = C.c_void_p(), C.c_void_p(), C.c_void_p()
     hr = raw_ole32.CoInitializeEx(None, 0)  # MTA; the HID worker owns this thread
     own_init = hr >= 0
@@ -66,17 +68,53 @@ def read_volume():
         _check(_method(device, 3, HRESULT, C.POINTER(GUID), C.c_ulong, C.c_void_p,
                        C.POINTER(C.c_void_p))(device, C.byref(IID_ENDPOINT_VOLUME),
                                               23, None, C.byref(endpoint)))
-        scalar, muted = C.c_float(), W.BOOL()
-        # IAudioEndpointVolume vtable: GetMasterVolumeLevelScalar = 9, GetMute = 15.
-        _check(_method(endpoint, 9, HRESULT, C.POINTER(C.c_float))(endpoint, C.byref(scalar)))
-        _check(_method(endpoint, 15, HRESULT, C.POINTER(W.BOOL))(endpoint, C.byref(muted)))
-        return max(0, min(100, int(scalar.value * 100 + 0.5))), bool(muted.value)
+        yield endpoint
     finally:
         _release(endpoint)
         _release(device)
         _release(enumerator)
         if own_init:
             raw_ole32.CoUninitialize()
+
+
+def _read_endpoint(endpoint):
+    scalar, muted = C.c_float(), W.BOOL()
+    _check(_method(endpoint, 9, HRESULT, C.POINTER(C.c_float))(endpoint, C.byref(scalar)))
+    _check(_method(endpoint, 15, HRESULT, C.POINTER(W.BOOL))(endpoint, C.byref(muted)))
+    return scalar.value, bool(muted.value)
+
+
+def _display_state(scalar, muted):
+    return max(0, min(100, int(scalar * 100 + 0.5))), muted
+
+
+def read_volume():
+    """Return (0..100, muted) for the same endpoint used for adjustment."""
+    with default_endpoint_volume() as endpoint:
+        return _display_state(*_read_endpoint(endpoint))
+
+
+def step_volume(steps):
+    """One detent = two percentage points on the current default output."""
+    if not isinstance(steps, int) or not 1 <= abs(steps) <= 10:
+        raise ValueError("Invalid volume step")
+    with default_endpoint_volume() as endpoint:
+        scalar, muted = _read_endpoint(endpoint)
+        target = max(0., min(1., scalar + steps * .02))
+        if abs(target - scalar) > 1e-6:
+            # IAudioEndpointVolume::SetMasterVolumeLevelScalar, index 7.
+            _check(_method(endpoint, 7, HRESULT, C.c_float, C.POINTER(GUID))(
+                endpoint, target, None))
+        return _display_state(*_read_endpoint(endpoint))
+
+
+def toggle_mute():
+    with default_endpoint_volume() as endpoint:
+        _, muted = _read_endpoint(endpoint)
+        # IAudioEndpointVolume::SetMute, index 14.
+        _check(_method(endpoint, 14, HRESULT, W.BOOL, C.POINTER(GUID))(
+            endpoint, not muted, None))
+        return _display_state(*_read_endpoint(endpoint))
 
 
 if __name__ == "__main__":
