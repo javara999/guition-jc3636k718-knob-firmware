@@ -7,7 +7,7 @@ This local fork of leeyj/guition-jc3636k718-knob-firmware adds USB Audio Class p
 - Target: Guition JC3636K718 family (ESP32-S3, 16 MB flash, 8 MB OPI PSRAM).
 - Candidate PCM5100A I2S pins, based on the JC3636K718C reference: BCLK GPIO3, LRCLK GPIO45, DOUT GPIO42, active-high DAC unmute GPIO46. Confirm exact board revision before flashing.
 - USB UAC1 playback only: 48 kHz, stereo, 16-bit PCM; no microphone endpoint, no Bluetooth audio.
-- Host volume and mute applied in software; fixed -3 dB digital amplitude ceiling (approximately 70.8%, from 1.3.2a7; a5/a6 used 25%, earlier builds used 1/32). DAC remains muted when the USB link is inactive or PCM is absent. This ceiling is not a substitute for hardware load protection.
+- Host volume and mute applied in software; unity gain (0 dB fixed attenuation, from 1.3.2a8; a7 used -3 dB, a5/a6 used approximately -12 dB, earlier builds used 1/32). DAC remains muted when the USB link is inactive or PCM is absent. Actual analog output and load rating depend on the hardware.
 - PCM5100A is a line-output DAC rated for loads >= 1 kOhm. Use a high-impedance line input or external headphone amplifier for initial tests. Do not attach low-impedance headphones directly until the actual jack and buffer circuit are verified.
 - No automatic jack detection is implemented; GPIO46 is a DAC mute signal, not an insertion detector. Select the USB playback device in Windows. The output path and all existing HID/BLE/UI functionality require device testing.
 - References: https://github.com/MichalZaniewicz/esphome-guition-jc3636k718c-va and https://www.ti.com/product/PCM5100A
@@ -78,7 +78,7 @@ the interactive user's LocalAppData/desk_agent/audio-route.json so restarting
 the Agent does not lose the original route. No automatic jack detection is
 implemented. This build still needs Windows enumeration and actual high-
 impedance line-output tests; do not plug in low-impedance headphones until
-the hardware has been verified. The output amplitude ceiling is retained (see the version-specific notes below).
+the hardware has been verified. See version-specific output gain notes below.
 
 Agent tests: python -m unittest discover -s pc_agent/tests -v
 
@@ -142,3 +142,15 @@ The actual analog jack load rating is still unverified. Disconnect
 headphones before flashing; test at low volume with a verified suitable
 load or an external headphone amplifier. This is not a hardware current limit.
 Build with the same patched USB library into knob/build/a7.
+
+### Output level adjustment (1.3.2a8)
+
+Remove the additional fixed PCM attenuation entirely (0 dB unity gain).
+The output is approximately 1.413 times the a7 amplitude (+3 dB) at the
+same host volume setting. Host volume and mute continue to be applied via
+USBAudioCard::applyVolume; no amplification or additional PCM scaling is used.
+Existing USB routing, volume control, and LCD synchronization are unchanged.
+The analog jack load rating remains unverified. Disconnect headphones before
+flashing; start at a low volume into a suitable line input or headphone
+amplifier. Unity digital gain does not imply headphone drive capability.
+Build with the same patched USB library into knob/build/a8.
