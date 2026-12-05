@@ -45,7 +45,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.3.2a3"
+#define FW_VERSION "1.3.2a4"
 #define KNOB_WIFI 0             // 1 = Wi-Fi + HTTP mode (needs secrets.h)
 
 #include <lvgl.h>
@@ -198,6 +198,9 @@ static lv_display_t *disp = NULL;
 static lv_obj_t *arc, *icon, *target, *bat_lbl, *mute_btn, *tlabel, *accel_btn, *accel_lbl, *page_dot[2];
 static lv_obj_t *vol_value, *vol_status, *mute_icon;
 static PcVolumeState pc_volume_usb, pc_volume_ble;
+static bool volume_tap_pending = false;
+static uint32_t volume_tap_at = 0;
+static void volume_tap_cancel() { volume_tap_pending = false; }
 static lv_obj_t *dir_btn, *dir_lbl;                // Scroll direction button (only while no PC agent is alive)
 static lv_obj_t *bt_status, *forget_btn;          // BT mode: slot status line, forget button
 static lv_obj_t *menu = NULL, *menu_items[N_MODES];
@@ -1459,6 +1462,7 @@ static void apply_mode() {
   bool pc = kind == MODE_PC_VOLUME, timer = kind == MODE_TIMER, net = kind == MODE_HTTP, toy = kind == MODE_TOY;
   bool bt = kind == MODE_BT, media = kind == MODE_MEDIA, agent = kind == MODE_AGENT;
   static bool was_pc = false;
+  if (!pc) volume_tap_cancel();
   if (was_pc && !pc) {
     lv_anim_delete(arc, ring_fade_cb);
     lv_obj_set_style_arc_opa(arc, LV_OPA_TRANSP, LV_PART_INDICATOR);
@@ -1663,6 +1667,7 @@ static void menu_tap_cb(lv_event_t *e) {
 static char volt_note[12] = "";               // battery voltage text (filled by bat_poll, shown under the mode list)
 
 static void menu_open() {
+  volume_tap_cancel();
   if (menu) return;
   menu = lv_obj_create(lv_screen_active());
   lv_obj_remove_style_all(menu);
@@ -1985,6 +1990,7 @@ static void agent_vswipe(int8_t up) {
 }
 
 static void scr_gesture_cb(lv_event_t *e) {
+  volume_tap_cancel();
   // A swipe is never a tap: without this LVGL still sends SHORT_CLICKED on release, and the new page's
   // tap action would fire right after the page switch
   lv_indev_wait_release(lv_indev_active());
@@ -2036,6 +2042,24 @@ static void dtap_timeout_cb(lv_timer_t *t) {
   if (cur_kind() == MODE_SCROLL && dtap_mode == cur_mode) scroll_axis_toggle();   // dropped if mode / page changed meanwhile
 }
 
+static void volume_play_pause() {
+  bool ok = hid_send(CONSUMER_CONTROL_PLAY_PAUSE);
+  DLog.printf("[hid] play/pause %s\n", ok ? "sent" : "no usb/bt");
+  led_flash();
+}
+
+static void volume_tap_tick() {
+  if (!volume_tap_pending) return;
+  if (cur_kind() != MODE_PC_VOLUME || menu || bt_ov || face_on) {
+    volume_tap_cancel();
+    return;
+  }
+  if (uint32_t(millis() - volume_tap_at) >= DOUBLE_TAP_MS) {
+    volume_tap_cancel();
+    volume_play_pause();
+  }
+}
+
 // Screen tap (SHORT_CLICKED - not sent after a long press). The haptic tick comes from touch_read_cb on landing
 static void tap_cb(lv_event_t *e) {
   {
@@ -2063,20 +2087,23 @@ static void tap_cb(lv_event_t *e) {
     led_flash();
     return;
   } else if (kind == MODE_PC_VOLUME) {
-    // Only a deliberate touch on a USB-connected volume page requests a route change.
-    // The agent reports the actual Windows default, so no optimistic UI or blind switch.
-    static uint32_t last_route_tap = 0;
-    uint32_t now = millis();
-    const PcVolumeState *state = volume_live_state();
-    if (usb_live() && state && state->route_supported &&
-        (!last_route_tap || now - last_route_tap >= 500)) {
-      last_route_tap = now;
-      bool ok = agent_send(AGENT_EV_AUDIO_TOGGLE, 0);
-      DLog.printf("[audio] route toggle %s\n", ok ? "sent" : "failed");
+    const uint32_t now = millis();
+    if (volume_tap_pending && uint32_t(now - volume_tap_at) < DOUBLE_TAP_MS) {
+      volume_tap_cancel();
+      const PcVolumeState *state = volume_live_state();
+      if (usb_live() && state && state->route_supported) {
+        bool ok = agent_send(AGENT_EV_AUDIO_TOGGLE, 0);
+        DLog.printf("[audio] route double tap %s\n", ok ? "sent" : "failed");
+      } else {
+        DLog.println("[audio] route double tap unavailable");
+      }
+      led_flash();
     } else {
-      DLog.println("[audio] route toggle unavailable");
+      // A delayed single tap never runs before a possible second tap.
+      if (volume_tap_pending) volume_play_pause();
+      volume_tap_pending = true;
+      volume_tap_at = now;
     }
-    led_flash();
     return;
   } else if (kind == MODE_MEDIA) {
     bool ok = hid_send(CONSUMER_CONTROL_PLAY_PAUSE);
@@ -2106,6 +2133,7 @@ static void tap_cb(lv_event_t *e) {
 }
 
 static void mute_cb(lv_event_t *e) {
+  volume_tap_cancel();
   lv_event_stop_bubbling(e);                 // do not also trigger the screen tap (play/pause)
   if (tap_during_knob("mute")) return;
   if (tap_clears_alert()) return;
@@ -2180,6 +2208,7 @@ static void face_show(bool on) {
   face_on = on;
   face_sig = 0;
   if (on) {
+    volume_tap_cancel();
     if (menu) menu_close(false);
     lv_obj_remove_flag(face_cv, LV_OBJ_FLAG_HIDDEN);
   } else {
@@ -2903,6 +2932,7 @@ void loop() {
     used_steps = ks;
     last_input = millis();
     last_knob_t = last_input;
+    volume_tap_cancel();
     int n = steps > 0 ? steps : -steps;
     if (n > 10) n = 10;                        // cap a burst at 10 detents
     int dir = steps > 0 ? 1 : -1;
@@ -3113,6 +3143,7 @@ void loop() {
   static int8_t last_usb = -1;
   bool usb_ok = usb_live();
   if (usb_ok != last_usb) {
+    volume_tap_cancel();
     last_usb = usb_ok;
     usb_ok_now = usb_ok;
     apply_mode();
@@ -3128,9 +3159,10 @@ void loop() {
   // BLE: pairing, link checks, advertising. Refresh the screen when the host task changed something
   bt_loop();
   static uint32_t seen_bt = 0;
-  if (bt_seq != seen_bt) { seen_bt = bt_seq; if (bt_inited) bt_slots_refresh(); apply_mode(); }
+  if (bt_seq != seen_bt) { seen_bt = bt_seq; volume_tap_cancel(); if (bt_inited) bt_slots_refresh(); apply_mode(); }
 
   volume_tick();
+  volume_tap_tick();
   power_loop();
   timer_loop();
   face_tick();

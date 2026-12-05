@@ -96,7 +96,7 @@ knob (e.g. the Waveshare one). Use that board's own pins.
 
 | Mode | Turn | Tap | Other |
 |---|---|---|---|
-| **PC volume** | volume up/down (1 key per detent) | play/pause | speaker icon = mute |
+| **Volume** | volume up/down (1 key per detent) | play/pause | double tap = PC / 3.5mm audio output (USB + Agent); speaker icon = mute |
 | **Scroll** | mouse wheel, high-resolution + acceleration | vertical ↔ horizontal (double tap → Radial) | bottom button = `accel` / `fine` (+ direction button while no PC agent runs). Swipe left → **Media** page |
 | *Media* (Scroll page 2) | next / previous track (one per detent) | play/pause | swipe right → back to Scroll |
 | **Timer** | set minutes (0–60) | start / pause | LED ring shows remaining time; buzzes when done |

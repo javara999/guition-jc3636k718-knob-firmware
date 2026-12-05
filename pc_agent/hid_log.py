@@ -66,7 +66,7 @@ REV_V, REV_H = 1, 2
 SET_RESULTS = {0: "ok", 1: "format", 2: "count", 3: "unknown mode", 4: "duplicate", 5: "BT must stay",
                6: "unused bits", 7: "header"}
 # mode kinds (knob/modes.h ModeKind) -> names as the knob shows them. Unknown kinds show as 'Mode n'
-MODE_NAMES = {0: "PC volume", 1: "Scroll", 2: "Timer", 3: "HTTP", 4: "Toy", 5: "BT", 7: "Radial"}
+MODE_NAMES = {0: "Volume", 1: "Scroll", 2: "Timer", 3: "HTTP", 4: "Toy", 5: "BT", 7: "Radial"}
 MODE_BT = 5
 
 

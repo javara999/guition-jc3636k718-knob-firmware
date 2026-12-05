@@ -81,3 +81,14 @@ impedance line-output tests; do not plug in low-impedance headphones until
 the hardware has been verified. The conservative bench attenuation remains.
 
 Agent tests: python -m unittest discover -s pc_agent/tests -v
+
+## Volume gestures (1.3.2a4)
+
+The mode label is now Volume (mode ID 0 unchanged). A single screen tap sends
+play/pause after the existing 400 ms double-tap window. Two taps within that
+window send only the audio route toggle, never play/pause. The USB connection
+and current PC Agent route telemetry are required for switching; the standard
+play/pause HID key also works on BLE and without the agent. Knob movement,
+mute, swipes, menu entry, and link/mode changes cancel a pending single tap.
+All earlier a3 USB descriptor fixes and route-state feedback are retained.
+Build with the same patched USB library as a3, using output-dir knob/build/a4.
