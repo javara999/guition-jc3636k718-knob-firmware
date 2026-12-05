@@ -17,6 +17,7 @@ import time
 from ctypes import wintypes as W
 
 import hid_log
+import volume_sync
 import menu
 from overlay import user32
 
@@ -25,8 +26,8 @@ WM_APP_KNOB = 0x8003  # knob connected / lost -> the app updates the tray tip
 EV_TURN, EV_TAP, EV_SWIPE, EV_SWIPE_V = 1, 2, 3, 4  # SWIPE (fw 29w): delta +1 = finger left = next set
 # SWIPE_V (fw 1.2.9): delta +1 = finger up = close all, -1 = finger down = one step back
 # output report: Report ID + 63 bytes. The dial does not read the content -- arrival alone means 'agent alive'
-ALIVE_REPORT = [hid_log.REPORT_ID, 1] + [0] * 62
 ALIVE_EVERY_S = 1.0
+VOLUME_POLL_S = 0.20
 
 user32.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
 user32.PostMessageW.restype = W.BOOL
@@ -60,13 +61,31 @@ class Dial:
             self._set_connected(True)
             last_seq = None
             last_beat = 0.0
+            last_poll = 0.0
+            last_state = object()
+            state = None
+            volume_error = False
             try:
                 while True:
                     now = time.monotonic()
-                    if now - last_beat >= ALIVE_EVERY_S:  # 'agent alive' -> dial name line white (fw 29v)
+                    if now - last_poll >= VOLUME_POLL_S:
+                        last_poll = now
+                        try:
+                            state = volume_sync.read_volume()
+                            if volume_error:
+                                print("[volume] default playback endpoint available", flush=True)
+                            volume_error = False
+                        except (OSError, ValueError) as e:
+                            state = None
+                            if not volume_error:
+                                print(f"[volume] endpoint unavailable: {e}", flush=True)
+                            volume_error = True
+                    # Changes go immediately; unchanged values refresh every second.
+                    if state != last_state or now - last_beat >= ALIVE_EVERY_S:
                         last_beat = now
-                        h.write(ALIVE_REPORT)
-                    data = h.read(64, 250)
+                        h.write(hid_log.volume_report(state))
+                        last_state = state
+                    data = h.read(64, 100)
                     if not data:
                         continue
                     ev = hid_log.parse(data)

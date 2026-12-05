@@ -45,7 +45,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.3.2a1"
+#define FW_VERSION "1.3.2a2"
 #define KNOB_WIFI 0             // 1 = Wi-Fi + HTTP mode (needs secrets.h)
 
 #include <lvgl.h>
@@ -72,6 +72,7 @@
 #include "USBHID.h"
 #include "USBHIDVendor.h"
 #include "audio_output.h"
+#include "pc_volume.h"
 #include <Preferences.h>
 #include "modes.h"
 // Bluetooth LE HID: Arduino core BLE (NimBLE). Consumer Control + wheel only
@@ -195,6 +196,8 @@ static esp_lcd_panel_handle_t panel = NULL;
 static esp_lcd_panel_io_handle_t lcd_io = NULL;   // kept for the sleep-in command
 static lv_display_t *disp = NULL;
 static lv_obj_t *arc, *icon, *target, *bat_lbl, *mute_btn, *tlabel, *accel_btn, *accel_lbl, *page_dot[2];
+static lv_obj_t *vol_value, *vol_status, *mute_icon;
+static PcVolumeState pc_volume_usb, pc_volume_ble;
 static lv_obj_t *dir_btn, *dir_lbl;                // Scroll direction button (only while no PC agent is alive)
 static lv_obj_t *bt_status, *forget_btn;          // BT mode: slot status line, forget button
 static lv_obj_t *menu = NULL, *menu_items[N_MODES];
@@ -742,6 +745,9 @@ static volatile uint32_t bt_agent_out_n = 0;
 static portMUX_TYPE bt_set_mux = portMUX_INITIALIZER_UNLOCKED;
 static uint8_t bt_set_buf[AGENT_REPORT_SIZE];
 static volatile uint32_t bt_set_n = 0;
+static portMUX_TYPE bt_vol_mux = portMUX_INITIALIZER_UNLOCKED;
+static uint8_t bt_vol_buf[AGENT_REPORT_SIZE];
+static uint32_t bt_vol_n = 0;
 static uint8_t bt_proto = 1;                                  // Protocol Mode: 1 = Report
 static uint8_t bt_bat_level = 100;
 static const uint8_t BT_HID_INFO[4] = {0x11, 0x01, 0x00, 0x02};   // bcdHID 1.11, country 0, flags NormallyConnectable
@@ -793,6 +799,14 @@ static int bt_gatt_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_c
         memcpy(bt_set_buf, tmp, sizeof tmp);
         bt_set_n = bt_set_n + 1;
         portEXIT_CRITICAL(&bt_set_mux);
+      } else if (b0 == SET_OUT_ALIVE && len == AGENT_REPORT_SIZE) {
+        uint8_t tmp[AGENT_REPORT_SIZE];
+        if (os_mbuf_copydata(ctxt->om, 0, sizeof tmp, tmp) == 0 && tmp[1] == 'V' && tmp[2] == 'L') {
+          portENTER_CRITICAL(&bt_vol_mux);
+          memcpy(bt_vol_buf, tmp, sizeof tmp);
+          ++bt_vol_n;
+          portEXIT_CRITICAL(&bt_vol_mux);
+        }
       }
     }
     return 0;                                    // Control Point (suspend / exit suspend): accepted and ignored
@@ -1370,7 +1384,51 @@ static void ring_fade_cb(void *o, int32_t v) {
   lv_obj_set_style_arc_opa((lv_obj_t *)o, (lv_opa_t)v, LV_PART_INDICATOR);
 }
 
+// Volume is the host endpoint value, not an estimate based on detents.
+static const PcVolumeState *volume_live_state() {
+  const PcVolumeState &state = usb_live() ? pc_volume_usb : pc_volume_ble;
+  return (usb_live() || bt_ready) && pc_volume_fresh(state, millis()) ? &state : nullptr;
+}
+static void volume_draw() {
+  const PcVolumeState *state = volume_live_state();
+  lv_anim_delete(arc, ring_fade_cb);
+  lv_obj_set_style_arc_width(arc, 14, LV_PART_MAIN);
+  lv_obj_set_style_arc_width(arc, 14, LV_PART_INDICATOR);
+  lv_obj_set_style_arc_rounded(arc, true, LV_PART_MAIN);
+  lv_obj_set_style_arc_rounded(arc, true, LV_PART_INDICATOR);
+  lv_obj_remove_flag(vol_status, LV_OBJ_FLAG_HIDDEN);
+  if (state) {
+    lv_obj_add_flag(icon, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(vol_value, LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text_fmt(vol_value, "%u", (unsigned)state->level);
+    lv_obj_set_style_text_color(vol_value, lv_color_hex(state->muted ? 0x969696 : 0xFFFFFF), 0);
+    lv_label_set_text(vol_status, state->muted ? "%  |  MUTED" : "%");
+    lv_arc_set_angles(arc, 0, (state->level * 270U + 50U) / 100U);
+    lv_obj_set_style_arc_color(arc, lv_color_hex(state->muted ? 0x6B6B6B : RING_PC_FLASH), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_opa(arc, state->level ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_INDICATOR);
+    lv_obj_set_style_text_color(mute_icon, lv_color_hex(state->muted ? 0xFFFFFF : 0x8a8a8a), 0);
+  } else {
+    lv_obj_remove_flag(icon, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(vol_value, LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(vol_status, agent_alive() ? "No volume data" : "PC Agent required");
+    lv_obj_set_style_arc_opa(arc, LV_OPA_TRANSP, LV_PART_INDICATOR);
+    lv_obj_set_style_text_color(mute_icon, lv_color_hex(0x8a8a8a), 0);
+  }
+}
+static void volume_tick() {
+  if (!usb_live()) pc_volume_usb.valid = false;
+  if (!bt_ready) pc_volume_ble.valid = false;
+  const PcVolumeState *state = volume_live_state();
+  const int sig = state ? (int)state->level + (state->muted ? 101 : 0) : (agent_alive() ? -2 : -1);
+  static int last = -3;
+  if (sig != last) {
+    last = sig;
+    if (cur_kind() == MODE_PC_VOLUME) volume_draw();
+  }
+}
+
 static void ring_flash(int dir) {        // +1 clockwise (right half), -1 counter-clockwise (left half), 0 whole ring
+  if (cur_kind() == MODE_PC_VOLUME) { led_flash(); return; }
   // arc is rotated 135 deg: 0 = bottom left, 135 = top, 270 = bottom right
   if (dir > 0)      lv_arc_set_angles(arc, 135, 270);
   else if (dir < 0) lv_arc_set_angles(arc, 0, 135);
@@ -1393,6 +1451,16 @@ static void apply_mode() {
   bool scr_mode = MODES[cur_mode].kind == MODE_SCROLL;   // Scroll mode (scroll | media pages)
   bool pc = kind == MODE_PC_VOLUME, timer = kind == MODE_TIMER, net = kind == MODE_HTTP, toy = kind == MODE_TOY;
   bool bt = kind == MODE_BT, media = kind == MODE_MEDIA, agent = kind == MODE_AGENT;
+  static bool was_pc = false;
+  if (was_pc && !pc) {
+    lv_anim_delete(arc, ring_fade_cb);
+    lv_obj_set_style_arc_opa(arc, LV_OPA_TRANSP, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_width(arc, 10, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(arc, 10, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_rounded(arc, false, LV_PART_MAIN);
+    lv_obj_set_style_arc_rounded(arc, false, LV_PART_INDICATOR);
+  }
+  was_pc = pc;
   uint32_t mc = pc ? RING_PC_MAIN  : timer ? RING_TIMER_MAIN  : net ? RING_HTTP_MAIN  : toy ? RING_TOY_MAIN  : bt ? RING_BT_MAIN
               : media ? RING_MEDIA_MAIN  : agent ? RING_AGENT_MAIN  : scroll_main(scroll_h);
   uint32_t fc = pc ? RING_PC_FLASH : timer ? RING_TIMER_FLASH : net ? RING_HTTP_FLASH : toy ? RING_TOY_FLASH : bt ? RING_BT_FLASH
@@ -1466,8 +1534,14 @@ static void apply_mode() {
   lv_obj_set_style_transform_pivot_x(icon, lv_obj_get_width(icon) / 2, 0);
   lv_obj_set_style_transform_pivot_y(icon, lv_obj_get_height(icon) / 2, 0);
 
-  if (pc) lv_obj_remove_flag(mute_btn, LV_OBJ_FLAG_HIDDEN);
-  else    lv_obj_add_flag(mute_btn, LV_OBJ_FLAG_HIDDEN);
+  if (pc) {
+    lv_obj_remove_flag(mute_btn, LV_OBJ_FLAG_HIDDEN);
+    volume_draw();
+  } else {
+    lv_obj_add_flag(mute_btn, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(vol_value, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(vol_status, LV_OBJ_FLAG_HIDDEN);
+  }
   // Page dots (left = scroll, right = media)
   if (scr_mode) {
     lv_obj_set_style_bg_color(page_dot[0], lv_color_hex(!scroll_media ? PAGE_DOT_ON : PAGE_DOT_OFF), 0);
@@ -2440,7 +2514,7 @@ static void ui_build() {
   lv_obj_add_flag(mute_btn, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(mute_btn, mute_cb, LV_EVENT_SHORT_CLICKED, NULL);
   lv_obj_add_event_cb(mute_btn, long_cb, LV_EVENT_LONG_PRESSED, NULL);
-  lv_obj_t *mi = lv_label_create(mute_btn);
+  lv_obj_t *mi = mute_icon = lv_label_create(mute_btn);
   lv_obj_set_style_text_font(mi, &lv_font_montserrat_24, 0);
   lv_obj_set_style_text_color(mi, lv_color_hex(0x8a8a8a), 0);
   lv_label_set_text(mi, LV_SYMBOL_MUTE);
@@ -2519,6 +2593,17 @@ static void ui_build() {
   lv_obj_align(tlabel, LV_ALIGN_CENTER, 0, 5);
   lv_obj_add_flag(tlabel, LV_OBJ_FLAG_HIDDEN);
   lv_label_set_text(tlabel, "00:00");
+
+  vol_value = lv_label_create(scr);
+  lv_obj_set_style_text_font(vol_value, &font_clock80, 0);
+  lv_obj_set_style_text_color(vol_value, lv_color_white(), 0);
+  lv_obj_align(vol_value, LV_ALIGN_CENTER, 0, -8);
+  lv_obj_add_flag(vol_value, LV_OBJ_FLAG_HIDDEN);
+  vol_status = lv_label_create(scr);
+  lv_obj_set_style_text_font(vol_status, &lv_font_montserrat_24, 0);
+  lv_obj_set_style_text_color(vol_status, lv_color_hex(0x909090), 0);
+  lv_obj_align(vol_status, LV_ALIGN_CENTER, 0, 53);
+  lv_obj_add_flag(vol_status, LV_OBJ_FLAG_HIDDEN);
 
   apply_mode();
 }
@@ -2958,6 +3043,7 @@ void loop() {
       AgentHID.read(r, sizeof r);
       got_any = true;
       bool in_step = r[0] == SET_OUT_ALIVE;
+      if (in_step && usb_live()) pc_volume_decode(r, millis(), pc_volume_usb);
       if (r[0] == SET_OUT_READ || r[0] == SET_OUT_WRITE) in_step = settings_handle(r, false);
       if (!in_step) {
         int dropped = 0;
@@ -2978,6 +3064,16 @@ void loop() {
       portEXIT_CRITICAL(&bt_set_mux);
       settings_handle(r, true);
     }
+    static uint32_t bt_vol_seen = 0;
+    bool got_volume = false;
+    portENTER_CRITICAL(&bt_vol_mux);
+    if (bt_vol_n != bt_vol_seen) {
+      bt_vol_seen = bt_vol_n;
+      memcpy(r, bt_vol_buf, sizeof r);
+      got_volume = true;
+    }
+    portEXIT_CRITICAL(&bt_vol_mux);
+    if (got_volume && bt_ready) pc_volume_decode(r, millis(), pc_volume_ble);
     static bool was_alive = false;
     bool alive = agent_alive();
     if (alive != was_alive) {
@@ -3010,6 +3106,7 @@ void loop() {
   static uint32_t seen_bt = 0;
   if (bt_seq != seen_bt) { seen_bt = bt_seq; if (bt_inited) bt_slots_refresh(); apply_mode(); }
 
+  volume_tick();
   power_loop();
   timer_loop();
   face_tick();

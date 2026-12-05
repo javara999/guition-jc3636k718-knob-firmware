@@ -77,6 +77,20 @@ def _rgb(c):
     return [(c >> 16) & 255, (c >> 8) & 255, c & 255]
 
 
+def volume_report(state):
+    """Backwards-compatible heartbeat; (percent, muted) or None."""
+    r = [0] * 63
+    r[:4] = [1, ord("V"), ord("L"), 1]
+    if state is not None:
+        level, muted = state
+        if not 0 <= level <= 100:
+            raise ValueError("volume percent")
+        r[4] = int(level)
+        r[5] = 1 | (2 if muted else 0)
+    r[62] = sum(r[:62]) & 255
+    return [REPORT_ID] + r
+
+
 def settings_out(cmd, order=None, rev_v=False, rev_h=False, col_v=0, col_h=0):
     """Output report (with Report ID first, as hidapi writes it)."""
     r = [0] * 63

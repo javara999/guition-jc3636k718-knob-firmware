@@ -32,3 +32,15 @@ C:\ESP32-Knob\tools\arduino-cli.exe --config-file C:\ESP32-Knob\arduino-cli.yaml
 6. Restore v1.3.2 app.bin at 0x10000 if the test fails (use the original partition layout). The full factory backup is available separately if a complete restoration is needed.
 
 No device flash or headphone compatibility is implied by a successful source build.
+
+## PC volume gauge (1.3.2a2)
+
+The PC Volume mode displays the actual default playback endpoint master volume
+(0-100 percent), a persistent 270-degree ring, and mute status. Run the updated
+PC Agent in the interactive Windows session. It reads the default endpoint
+(eRender/eConsole) via Core Audio every 200 ms, sends changes immediately and
+refreshes unchanged values once per second. Both USB and BLE use the existing
+vendor HID descriptor and a backward-compatible heartbeat. The numeric gauge
+is cleared after 2.5 seconds without valid telemetry. The agent reads volume
+only; it does not change the default audio endpoint. Volume keys and play/pause
+continue to work without the agent; other modes and the idle face are unchanged.
