@@ -45,7 +45,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.3.2"
+#define FW_VERSION "1.3.2a1"
 #define KNOB_WIFI 0             // 1 = Wi-Fi + HTTP mode (needs secrets.h)
 
 #include <lvgl.h>
@@ -71,6 +71,7 @@
 #include "USBHIDConsumerControl.h"
 #include "USBHID.h"
 #include "USBHIDVendor.h"
+#include "audio_output.h"
 #include <Preferences.h>
 #include "modes.h"
 // Bluetooth LE HID: Arduino core BLE (NimBLE). Consumer Control + wheel only
@@ -2156,7 +2157,7 @@ static void face_tick() {
 static const gpio_num_t WAKE_PINS[] = {(gpio_num_t)KNOB_UP, (gpio_num_t)KNOB_DOWN, (gpio_num_t)TP_INT};
 // Pins held during deep sleep: LED data 0 = high (strapping pin, so never held low; a steady level is not
 // data for WS2812), backlight 21 = low (off), touch RST 8 = high (touch must stay alive to wake us via INT)
-static const struct { int pin; int level; } HOLD_PINS[] = {{LED_PIN, 1}, {LCD_BL, 0}, {TP_RST, 1}};
+static const struct { int pin; int level; } HOLD_PINS[] = {{LED_PIN, 1}, {LCD_BL, 0}, {TP_RST, 1}, {AUDIO_ENABLE, 0}};
 
 // Battery run log (NVS "knob": b_on = on battery, b_t0 = start, b_tl = last seen alive; RTC seconds survive deep sleep)
 static char batt_note[24] = "";
@@ -2291,6 +2292,7 @@ static bool wake_pin_low() {
 }
 
 static void deep_sleep_now() {
+  audio_poll(false);
   DLog.printf("[sleep] deep sleep (idle %lus, usb %d)\n", (unsigned long)((millis() - last_input) / 1000), (int)usb_ok_now);
   Serial.flush();
   batlog_touch();
@@ -2674,7 +2676,8 @@ void setup() {
   AgentHID.setRxBufferSize(AGENT_REPORT_SIZE * 8);   // before begin() (begin only sets 256 when none is set)
   AgentHID.begin();
   USB.onEvent(usb_event_cb);
-  USB.productName("Desk Knob");
+  USB.productName("Desk Knob Audio");
+  bool audio_ok = audio_start();
   USB.begin();
   Serial.begin(115200);
   // Wait a little for the CDC port (boot log). Do NOT remove: a build without this wait gave a blank
@@ -2693,6 +2696,7 @@ void setup() {
       esp_core_dump_image_erase();
     }
   }
+  DLog.printf("[audio] USB stereo 48kHz/16bit I2S %s (bench -30dB)\n", audio_ok ? "ok" : "FAILED");
   batlog_boot();
   if (woke_by_hand) touch_swallow = true;        // the waking finger only wakes
 
@@ -2752,6 +2756,7 @@ void setup() {
 }
 
 void loop() {
+  audio_poll(usb_live());
   static uint8_t log_r = 0;
   static uint32_t log_prev_t = 0;
   bool toy_now = !menu && cur_kind() == MODE_TOY;
