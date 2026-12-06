@@ -45,7 +45,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.3.2a9"
+#define FW_VERSION "1.3.2a10"
 #define KNOB_WIFI 0             // 1 = Wi-Fi + HTTP mode (needs secrets.h)
 
 #include <lvgl.h>
@@ -305,6 +305,9 @@ static uint32_t timer_end = 0, timer_left = 0, timer_done_t = 0;
 // Idle face
 static bool face_on = false;
 static uint32_t last_input = 0;
+static uint32_t lcd_activity_at = 0;
+static bool lcd_off = false;
+static void lcd_activity() { lcd_activity_at = millis(); }
 static volatile bool face_wake_req = false;
 static uint32_t last_knob_t = 0;               // last detent (TAP_AFTER_KNOB_MS)
 
@@ -458,7 +461,15 @@ static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data) {
   static int16_t sw_x0, sw_y0, sw_x1, sw_y1;
   uint16_t x, y;
   if (tp_read(&x, &y)) {
+    if (lcd_off) {
+      // First touch wakes only. Consume the whole gesture until release.
+      touch_swallow = true;
+      last_input = millis();
+      data->state = LV_INDEV_STATE_RELEASED;
+      return;
+    }
     if (face_on || touch_swallow) {
+      last_input = millis();
       if (!touch_swallow && face_on) { sw_track = true; sw_x0 = x; sw_y0 = y; }
       if (sw_track) { sw_x1 = x; sw_y1 = y; }
       if (face_on) face_wake_req = true;
@@ -1447,6 +1458,7 @@ static void volume_tick() {
   static int last = -3;
   if (sig != last) {
     last = sig;
+    lcd_activity();  // level, mute, route or link validity changed; not heartbeat arrival
     if (cur_kind() == MODE_PC_VOLUME) volume_draw();
   }
 }
@@ -2088,6 +2100,7 @@ static void browser_scroll_tick() {
     dtap_t = 0;
     if (dtap_timer) { lv_timer_delete(dtap_timer); dtap_timer = NULL; }
     apply_mode();
+    lcd_activity();
     DLog.println("[browser] restored previous mode");
     return;
   }
@@ -2105,6 +2118,7 @@ static void browser_scroll_tick() {
   dtap_t = 0;
   if (dtap_timer) { lv_timer_delete(dtap_timer); dtap_timer = NULL; }
   apply_mode();
+  lcd_activity();
   DLog.println("[browser] automatic Scroll mode");
 }
 static void volume_play_pause() {
@@ -2512,7 +2526,16 @@ static void deep_sleep_now() {
 static void power_loop() {
   uint32_t now = millis();
   bool batt = !usb_ok_now && now > USB_GRACE_MS;   // "battery side" = PC not enumerating us
-  uint32_t idle = now - last_input;
+  static uint32_t seen_input = 0;
+  if (seen_input != last_input) {
+    seen_input = last_input;
+    lcd_activity_at = now;
+  }
+  const bool busy = timer_st == T_RUN || timer_st == T_DONE ||
+                    bt_pair_slot >= 0 || bt_ov || menu ||
+                    audio_activity_recent(usb_live());
+  if (busy) lcd_activity_at = now;
+  uint32_t idle = now - lcd_activity_at;
 
   // battery run start / end, "alive" entry every minute
   static bool b_on = prefs.getBool("b_on", false);
@@ -2529,13 +2552,17 @@ static void power_loop() {
   }
   if (b_on && now - b_last >= 60000) { b_last = now; batlog_touch(); }
 
-  // dim
-  static bool dimmed = false;
-  bool want_dim = batt && idle >= DIM_IDLE_MS;
-  if (want_dim != dimmed) {
-    dimmed = want_dim;
-    ledcWrite(LCD_BL, dimmed ? BL_DIM_LEVEL : BL_LEVEL);
-    DLog.printf("[sleep] %s\n", dimmed ? "dim" : "bright");
+  // Backlight only: keep the LCD controller, touch, USB and BLE alive.
+  // Do not send sleep-in/display-off commands here (those are for deep sleep).
+  const bool want_off = idle >= LCD_OFF_IDLE_MS;
+  const uint8_t brightness = want_off ? 0 : (batt && idle >= DIM_IDLE_MS ? BL_DIM_LEVEL : BL_LEVEL);
+  static uint8_t applied = BL_LEVEL;
+  lcd_off = want_off;
+  if (brightness != applied) {
+    applied = brightness;
+    if (lcd_off) volume_tap_cancel();
+    ledcWrite(LCD_BL, brightness);
+    DLog.printf("[lcd] %s\n", lcd_off ? "idle off" : brightness == BL_LEVEL ? "awake" : "dim");
   }
 
 #if KNOB_WIFI
@@ -2809,6 +2836,7 @@ static bool settings_handle(const uint8_t *r, bool ble) {
     return false;
   }
   if (r[0] == SET_OUT_READ) {
+    lcd_activity();
     DLog.printf("[set] read via %s\n", ble ? "ble" : "usb");
     settings_reply(SET_OK, ble);
     return true;
@@ -2842,6 +2870,7 @@ static bool settings_handle(const uint8_t *r, bool ble) {
   if (cv != col_v) { col_v = cv; prefs.putUInt("col_v", cv); writes++; }
   if (ch != col_h) { col_h = ch; prefs.putUInt("col_h", ch); writes++; }
   if (writes) {
+    lcd_activity();
     if (menu) menu_close(false);                    // the open list was built from the old order
     if (browser_override && mode_pos(browser_prev_mode) < 0) {
       browser_manual_mode();
@@ -2939,6 +2968,7 @@ void setup() {
   ui_build();
   face_init();
   last_input = millis();
+  lcd_activity_at = last_input;
   DLog.println("[boot] ui ok");
 
   pinMode(KNOB_DOWN, INPUT_PULLUP);
@@ -2993,7 +3023,7 @@ void loop() {
   static int32_t used_steps = 0;
   int32_t ks = knob_steps;
   int32_t steps = ks - used_steps;
-  if (steps != 0 && face_on) {                 // on the face, the first turn only wakes the screen
+  if (steps != 0 && (face_on || lcd_off)) {    // first detent only wakes the screen
     used_steps = ks;
     face_show(false);
     last_input = millis();
@@ -3216,21 +3246,26 @@ void loop() {
     if (!usb_ok) pc_volume_usb.browser_scroll = false;
     last_usb = usb_ok;
     usb_ok_now = usb_ok;
+    lcd_activity();
     apply_mode();
     DLog.printf("[usb] %s\n", usb_ok ? "mounted" : "not mounted");
   }
 
   bat_poll(false);                             // battery voltage and symbol (every 10 s)
 
-  // idle face after FACE_IDLE_MS; a touch only wakes the screen
+  // Idle blanking replaces the automatic cat screen. Keep existing face wake handling.
   if (face_wake_req) { face_wake_req = false; face_show(false); last_input = millis(); }
-  if (!face_on && !bt_ov && millis() - last_input >= FACE_IDLE_MS) face_show(true);
 
   // BLE: pairing, link checks, advertising. Refresh the screen when the host task changed something
   bt_loop();
   static uint32_t seen_bt = 0;
   if (bt_seq != seen_bt) { seen_bt = bt_seq; volume_tap_cancel(); if (bt_inited) bt_slots_refresh(); apply_mode(); }
 
+  static bool was_bt_ready = false;
+  if (was_bt_ready != bt_ready) {
+    was_bt_ready = bt_ready;
+    lcd_activity();
+  }
   browser_scroll_tick();
   volume_tick();
   volume_tap_tick();

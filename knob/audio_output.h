@@ -14,6 +14,7 @@ static constexpr uint32_t AUDIO_RATE = 48000;
 static USBAudioCard audio_card(AUDIO_RATE, UAC_BPS_16, UAC_SPK_STEREO, UAC_MIC_NONE);
 static I2SClass audio_i2s;
 static std::atomic<uint32_t> audio_last_pcm{0};
+static std::atomic<uint32_t> audio_last_audible{0};
 static std::atomic<bool> audio_ready{false};
 static bool audio_enabled = false;
 
@@ -21,8 +22,14 @@ static void audio_pcm(void *data, uint16_t len) {
   if (!audio_ready || len == 0 || (len % 4) != 0) return;
   // Host volume and mute only; unity gain (0 dB) with no fixed attenuation.
   audio_card.applyVolume(data, len);
-  if (audio_i2s.write(static_cast<const uint8_t *>(data), len) == len) {
-    audio_last_pcm.store(millis() | 1U, std::memory_order_relaxed);
+  const auto *pcm = static_cast<const uint8_t *>(data);
+  // Silent USB packets (including software mute) are not display activity.
+  bool audible = false;
+  for (uint16_t i = 0; i < len && !audible; ++i) audible = pcm[i] != 0;
+  if (audio_i2s.write(pcm, len) == len) {
+    const uint32_t now = millis() | 1U;
+    audio_last_pcm.store(now, std::memory_order_relaxed);
+    if (audible) audio_last_audible.store(now, std::memory_order_relaxed);
   }
 }
 static bool audio_start() {
@@ -41,6 +48,12 @@ static bool audio_start() {
   }
   return true;
 }
+static bool audio_activity_recent(bool usb_active) {
+  const uint32_t last = audio_last_audible.load(std::memory_order_relaxed);
+  return audio_ready && usb_active && last != 0 &&
+      static_cast<uint32_t>((millis() | 1U) - last) < 250U;
+}
+
 static void audio_poll(bool usb_active) {
   const uint32_t last = audio_last_pcm.load(std::memory_order_relaxed);
   const bool enable = audio_ready && usb_active && last != 0 &&

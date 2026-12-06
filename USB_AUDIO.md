@@ -169,3 +169,15 @@ the matching site or loss of the agent; selecting a mode manually or
 changing the Scroll/Media page overrides automation until leaving the
 matching site. Timer, Toy, BT, pairing and open mode menus are protected.
 Firmware 1.3.2a9 and the updated PC Agent are both required.
+
+### LCD inactivity blanking (1.3.2a10)
+
+After 60 seconds without meaningful activity, turn off the LCD backlight
+on USB or battery, replacing the automatic idle cat screen. The LCD
+controller and touch remain active; USB/BLE are not disconnected by
+backlight blanking. The first touch or turn wakes the screen only.
+Actual nonzero USB PCM after volume/mute scaling, host volume/mute/route
+changes, automatic mode changes, settings requests and link changes
+count as activity. Repeated identical heartbeats and silent PCM do not.
+Running/ringing timers, open menus and pairing keep the display awake.
+Battery-only dimming at 30 seconds and deep sleep at 3 minutes remain.

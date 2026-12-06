@@ -6,7 +6,7 @@
 
 Arduino firmware for the **Guition JC3636K718** (1.8" round 360×360 LCD, rotary knob, touch, haptics,
 bottom LED ring, battery) that turns it into a USB / Bluetooth desk knob: PC volume, mouse-wheel scrolling,
-media keys, a timer, a fidget toy, and a radial shortcut menu on your PC — with a cat that keeps you company when idle.
+media keys, a timer, a fidget toy, and a radial shortcut menu on your PC — with automatic LCD blanking when idle.
 
 <img src="docs/cat_face.png" width="240" alt="idle cat face">
 
@@ -117,10 +117,10 @@ knob (e.g. the Waveshare one). Use that board's own pins.
 - A light haptic tick when a finger lands; taps within 1 s of turning are ignored on the volume / scroll pages
   (no accidental axis switch while scrolling).
 - Bottom LED ring glows dimly in the mode colour and brightens while you turn.
-- After 5 minutes idle the cat appears (blinks, glances around). The first touch/turn only wakes the screen.
+- After 60 seconds without meaningful activity the LCD backlight turns off. The first touch/turn only wakes the screen. Actual audio playback, host volume/route changes and automatic mode changes keep or wake the display; periodic heartbeats and silent PCM do not.
 - Bottom of the screen: a battery symbol (charging, or 5 steps; red at 1 step or less). Version and battery
   voltage (or `USB`) are under the mode list. The last battery run time (`bat 5h12m`) is in the boot log.
-- **On battery** (PC not holding the USB link): dims after 30 s, deep sleep after 3 min, knob or touch wakes it.
+- **On battery** (PC not holding the USB link): dims after 30 s, backlight off after 60 s, deep sleep after 3 min of inactivity, knob or touch wakes it. Running/ringing timers and pairing keep the screen awake.
 - Tuning numbers (detent size, acceleration, haptic effects, colours, timeouts) are all in `knob/modes.h`.
 
 ### Bluetooth (BLE HID)
