@@ -219,9 +219,9 @@ static const char *const BT_SLOT_NAMES[BT_SLOTS] = {"Main PC", "Laptop", "Etc"};
 #define TIMER_RING_MS       60000
 #define TIMER_LED_PCT       22          // LED brightness while running (half when paused)
 
-// Idle face after 1 minute; backlight off after 3 minutes total on USB or battery.
+// Idle face after 1 minute; backlight off after 5 minutes total on USB or battery.
 #define FACE_IDLE_MS        (60UL * 1000)
-#define LCD_OFF_IDLE_MS     (3UL * 60 * 1000)
+#define LCD_OFF_IDLE_MS     (5UL * 60 * 1000)
 
 // Bottom LED ring (12x WS2812): colour = the mode FLASH colour, brightness in %.
 // Dim at rest, brighter while turning/tapping, then fades back
@@ -233,10 +233,10 @@ static const char *const BT_SLOT_NAMES[BT_SLOTS] = {"Main PC", "Laptop", "Etc"};
 #define MODE_LONG_PRESS_MS  600
 #define MODE_MENU_IDLE_MS   5000
 
-// Battery-only dim/deep sleep. Idle face at 60 s and LCD off at 180 s also apply on USB.
+// Battery-only dim/deep sleep. Idle face at 60 s and LCD off at 300 s also apply on USB.
 // Deep-sleep wake = knob or touch -> reboot.
 #define DIM_IDLE_MS         (30UL * 1000)        // idle -> dim the backlight
-#define SLEEP_IDLE_MS       (3UL * 60 * 1000)    // idle -> deep sleep (not while the timer runs or rings, or while pairing)
+#define SLEEP_IDLE_MS       LCD_OFF_IDLE_MS    // idle -> deep sleep (not while the timer runs or rings, or while pairing)
 #define BL_DIM_LEVEL        20                   // 0..255 (normal BL_LEVEL is 160)
 #define BAT_LOW_COL         0xFF5A4F             // battery symbol colour at 1 bar or less
 #define USB_GRACE_MS        5000                 // after boot, give the PC this long to enumerate us
