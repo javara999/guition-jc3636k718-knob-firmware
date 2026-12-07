@@ -45,7 +45,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.3.2a10"
+#define FW_VERSION "1.3.2a11"
 #define KNOB_WIFI 0             // 1 = Wi-Fi + HTTP mode (needs secrets.h)
 
 #include <lvgl.h>
@@ -2555,6 +2555,9 @@ static void power_loop() {
   // Backlight only: keep the LCD controller, touch, USB and BLE alive.
   // Do not send sleep-in/display-off commands here (those are for deep sleep).
   const bool want_off = idle >= LCD_OFF_IDLE_MS;
+  // Same idle clock for both stages: the cat does not restart the timeout.
+  // Hide the face when the screen blanks or meaningful activity resumes.
+  face_show(!want_off && idle >= FACE_IDLE_MS);
   const uint8_t brightness = want_off ? 0 : (batt && idle >= DIM_IDLE_MS ? BL_DIM_LEVEL : BL_LEVEL);
   static uint8_t applied = BL_LEVEL;
   lcd_off = want_off;
@@ -3253,7 +3256,7 @@ void loop() {
 
   bat_poll(false);                             // battery voltage and symbol (every 10 s)
 
-  // Idle blanking replaces the automatic cat screen. Keep existing face wake handling.
+  // The waking finger is swallowed by touch_read_cb; reset the idle clock.
   if (face_wake_req) { face_wake_req = false; face_show(false); last_input = millis(); }
 
   // BLE: pairing, link checks, advertising. Refresh the screen when the host task changed something

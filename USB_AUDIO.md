@@ -170,10 +170,10 @@ changing the Scroll/Media page overrides automation until leaving the
 matching site. Timer, Toy, BT, pairing and open mode menus are protected.
 Firmware 1.3.2a9 and the updated PC Agent are both required.
 
-### LCD inactivity blanking (1.3.2a10)
+### LCD idle cat and blanking (1.3.2a11)
 
-After 60 seconds without meaningful activity, turn off the LCD backlight
-on USB or battery, replacing the automatic idle cat screen. The LCD
+After 60 seconds without meaningful activity, show the animated cat.
+After 180 seconds total, turn off the LCD backlight on USB or battery. The LCD
 controller and touch remain active; USB/BLE are not disconnected by
 backlight blanking. The first touch or turn wakes the screen only.
 Actual nonzero USB PCM after volume/mute scaling, host volume/mute/route

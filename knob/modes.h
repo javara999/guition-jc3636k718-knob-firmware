@@ -219,8 +219,9 @@ static const char *const BT_SLOT_NAMES[BT_SLOTS] = {"Main PC", "Laptop", "Etc"};
 #define TIMER_RING_MS       60000
 #define TIMER_LED_PCT       22          // LED brightness while running (half when paused)
 
-// Backlight off on both USB and battery after meaningful input/output stops.
-#define LCD_OFF_IDLE_MS     (60UL * 1000)
+// Idle face after 1 minute; backlight off after 3 minutes total on USB or battery.
+#define FACE_IDLE_MS        (60UL * 1000)
+#define LCD_OFF_IDLE_MS     (3UL * 60 * 1000)
 
 // Bottom LED ring (12x WS2812): colour = the mode FLASH colour, brightness in %.
 // Dim at rest, brighter while turning/tapping, then fades back
@@ -232,7 +233,7 @@ static const char *const BT_SLOT_NAMES[BT_SLOTS] = {"Main PC", "Laptop", "Etc"};
 #define MODE_LONG_PRESS_MS  600
 #define MODE_MENU_IDLE_MS   5000
 
-// Battery-only dim/deep sleep. LCD off after 60 s applies to both USB and battery.
+// Battery-only dim/deep sleep. Idle face at 60 s and LCD off at 180 s also apply on USB.
 // Deep-sleep wake = knob or touch -> reboot.
 #define DIM_IDLE_MS         (30UL * 1000)        // idle -> dim the backlight
 #define SLEEP_IDLE_MS       (3UL * 60 * 1000)    // idle -> deep sleep (not while the timer runs or rings, or while pairing)
