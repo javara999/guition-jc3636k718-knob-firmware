@@ -1,0 +1,39 @@
+--- a/src/USBAudioCard.cpp
++++ b/src/USBAudioCard.cpp
+@@ -123,7 +123,7 @@
+     return TUD_AUDIO20_MICROPHONE_DESC_LEN;
+   }
+ #else
+-  uint8_t str_index = tinyusb_add_string_descriptor("TinyUSB UAC1");
++  uint8_t str_index = tinyusb_add_string_descriptor("Desk Knob Audio");
+   if (_spk_channels == 2 && _mic_channels > 0) {
+     // Stereo Headset
+     uint8_t ep_num = tinyusb_get_free_duplex_endpoint();
+@@ -154,13 +154,15 @@
+     // Stereo Speaker
+     uint8_t ep_num = tinyusb_get_free_out_endpoint();
+     TU_VERIFY(ep_num != 0);
+-    uint8_t descriptor[TUD_AUDIO10_SPEAKER_STEREO_DESC_LEN(1)] = {
++    uint8_t descriptor[8 + TUD_AUDIO10_SPEAKER_STEREO_DESC_LEN(1)] = {
++      // IAD: group AudioControl and AudioStreaming on Windows composite devices.
++      8, 0x0B, _itf_num, 2, 0x01, 0x01, 0x00, str_index,
+       // Interface number, string index, EP Out address, max sample rate, speaker channels, bytes per sample RX/TX, bits used per sample RX/TX, sample rate
+       TUD_AUDIO10_SPEAKER_STEREO_DESCRIPTOR(_itf_num, str_index, ep_num, 48000, _spk_channels, _bytes_per_sample, _bits_per_sample, _sample_rate)
+     };
+     *itf += 2;
+-    memcpy(dst, descriptor, TUD_AUDIO10_SPEAKER_STEREO_DESC_LEN(1));
+-    return TUD_AUDIO10_SPEAKER_STEREO_DESC_LEN(1);
++    memcpy(dst, descriptor, sizeof(descriptor));
++    return sizeof(descriptor);
+   } else if (_spk_channels == 1 && _mic_channels == 0) {
+     // Mono Speaker
+     uint8_t ep_num = tinyusb_get_free_out_endpoint();
+@@ -518,7 +520,7 @@
+       descriptor_len = TUD_AUDIO10_HEADSET_MONO_DESC_LEN(1);
+     } else if (_spk_channels == 2 && _mic_channels == 0) {
+       // Stereo Speaker
+-      descriptor_len = TUD_AUDIO10_SPEAKER_STEREO_DESC_LEN(1);
++      descriptor_len = 8 + TUD_AUDIO10_SPEAKER_STEREO_DESC_LEN(1);
+     } else if (_spk_channels == 1 && _mic_channels == 0) {
+       // Mono Speaker
+       descriptor_len = TUD_AUDIO10_SPEAKER_MONO_DESC_LEN(1);

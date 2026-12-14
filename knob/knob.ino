@@ -45,7 +45,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.3.2a16"
+#define FW_VERSION "1.3.2a17"
 #define KNOB_WIFI 0             // 1 = Wi-Fi + HTTP mode (needs secrets.h)
 
 #include <lvgl.h>
@@ -3127,7 +3127,7 @@ void setup() {
   AgentHID.begin();
   USB.onEvent(usb_event_cb);
   USB.productName("Desk Knob Audio");
-  USB.firmwareVersion(0x0103);  // new UAC1 composite descriptor revision
+  USB.firmwareVersion(0x0104);  // UAC1 IAD groups AudioControl and AudioStreaming on Windows
   bool audio_ok = audio_start();
   USB.begin();
   Serial.begin(115200);

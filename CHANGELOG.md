@@ -9,6 +9,42 @@ and were never published. Their changes are included in the next published versi
 
 ---
 
+## 1.3.2a17 — 2026-12-14 (Windows USB Audio compatibility)
+
+- **USB Audio Code 10 fix:** The previous firmware builds had used the stock Arduino-ESP32 USB library, causing Windows 10 to enumerate UAC1 AudioControl and AudioStreaming as separate devices. Now the UAC1 Interface Association Descriptor (IAD) patch is explicitly included in the build.
+- **Reproducible build:** Add `tools/build-knob.ps1` and `tools/usb-uac1-iad.patch`. The script stages the patched USB library, selects it for compilation and checks the verbose compiler output. It does not modify the global Arduino installation.
+- Increment the USB device descriptor revision to `0x0104` to trigger fresh Windows USB enumeration, without changing the HID protocol or saved knob settings.
+- **Verified on Windows 10:** Flashed firmware `1.3.2a17` (flash hash verified). The `TinyUSB UAC1` media device starts normally (Code 0), the obsolete separate MI_04 audio device disappears, and Windows shows one active knob playback endpoint. USB HID, COM7 and saved animation=3 still work.
+
+**한국어 요약:** Windows 10의 USB 오디오 Code 10 오류 수정. UAC1 IAD 패치를 반드시 포함하도록 전용 빌드 스크립트 추가. ESP32 실기 플래싱 및 USB 오디오 정상 인식(Code 0), HID/COM7 동작 확인.
+
+## 1.3.2a16 — 2026-12-14 (3D flip direction correction)
+
+- Reverse the horizontal-axis 3D flip perspective so upward and downward swipes tilt in the expected directions.
+- Keep the 400 ms transition and existing animation options unchanged.
+- Source commit: `26ae85f`.
+
+**한국어 요약:** 상·하 제스처에 따른 3D 플립 회전 방향을 수정. 다른 애니메이션과 설정은 유지.
+
+## 1.3.2a15 — 2026-12-14 (3D flip animation)
+
+- Add a horizontal-axis 3D flip transition for mode changes, with gesture-direction-dependent perspective and easing.
+- Make `3D flip` selectable from the PC agent settings (Korean and English); preserve existing slide, disc rotation and disabled transitions.
+- Firmware setting remains stored on the device. PC agent tests: 21 passed.
+- Source commit: `3f3cc04`.
+
+**한국어 요약:** 화면 중심 가로축을 기준으로 뒤집히는 3D 플립 애니메이션 추가. PC 에이전트에서 선택 가능.
+
+## 1.3.2a14 — 2026-12-14 (selectable disc rotation)
+
+- Add selectable disc-rotation animation for vertical mode swipes, plus agent configuration.
+- Earlier vertical-swipe mode navigation is preserved, including wraparound across visible modes.
+- Source commit: `87e8487`.
+
+**한국어 요약:** 원판 회전 애니메이션 및 PC 에이전트 선택 기능 추가.
+
+---
+
 ## 1.3.2 — 2026-12-04
 
 ### Firmware

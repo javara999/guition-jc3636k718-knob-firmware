@@ -233,10 +233,12 @@ Please attach `l` output (and a screenshot if the screen looks wrong) to bug rep
 2. *Sketch → Export Compiled Binary*, or with arduino-cli:
 
 ```
-arduino-cli compile --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=default,UploadMode=cdc,FlashMode=qio,FlashSize=16M,PartitionScheme=custom,PSRAM=opi --output-dir knob/build knob
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-knob.ps1
 ```
 
-`knob/partitions.csv` is picked up automatically (one 6 MB app, no OTA). Output: `knob/build/knob.ino.bin`,
+**USB audio:** Build with the script above rather than the unpatched Arduino USB library. It stages Arduino-ESP32 3.3.10's USB library, applies `tools/usb-uac1-iad.patch`, and explicitly selects it for compilation. This avoids Windows seeing the audio control/streaming interfaces as separate Code 10 devices. Output: `knob/build/patched/knob.ino.bin`. Git and Arduino CLI are required.
+
+`knob/partitions.csv` is picked up automatically (one 6 MB app, no OTA). Output: `knob/build/patched/knob.ino.bin`,
 `knob.ino.bootloader.bin`, `knob.ino.partitions.bin` (the IDE's *Export* puts them one folder deeper, in
 `knob/build/esp32.esp32.esp32s3/` — use that path below, or `-Bin` for the script).
 

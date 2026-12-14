@@ -224,10 +224,12 @@ Home Assistant [웹훅 트리거](https://www.home-assistant.io/docs/automation/
 2. *스케치 → 컴파일된 바이너리 내보내기*, 또는 arduino-cli:
 
 ```
-arduino-cli compile --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=default,UploadMode=cdc,FlashMode=qio,FlashSize=16M,PartitionScheme=custom,PSRAM=opi --output-dir knob/build knob
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-knob.ps1
 ```
 
-`knob/partitions.csv` 는 저절로 쓰입니다 (6MB 앱 하나, OTA 없음). 결과: `knob/build/knob.ino.bin`,
+**USB 오디오 주의:** Arduino 기본 USB 라이브러리를 사용하면 Windows에서 오디오 인터페이스가 분리되어 Code 10 오류가 발생할 수 있습니다. 위 빌드 스크립트는 ESP32 3.3.10에 맞는 UAC1 IAD 패치를 적용하고 해당 라이브러리를 명시적으로 사용합니다. 빌드 파일: `knob/build/patched/knob.ino.bin`.
+
+`knob/partitions.csv` 는 저절로 쓰입니다 (6MB 앱 하나, OTA 없음). 결과: `knob/build/patched/knob.ino.bin`,
 `knob.ino.bootloader.bin`, `knob.ino.partitions.bin` (IDE 의 *내보내기* 는 한 폴더 더 안쪽
 `knob/build/esp32.esp32.esp32s3/` 에 둡니다 — 아래 명령에서 그 경로를 쓰거나, 스크립트에 `-Bin` 으로).
 
