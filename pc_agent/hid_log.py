@@ -65,8 +65,13 @@ SET_READ, SET_WRITE = 2, 3
 SET_FMT = 1
 SET_MAX = 16
 REV_V, REV_H = 1, 2
+# Optional a14 extension; legacy reports have zero in the reserved bytes.
+SET_ANIM_TAG = 0x41
+SET_OFF_ANIM_TAG, SET_OFF_ANIM = 58, 59
+ANIM_OFF, ANIM_SLIDE, ANIM_ROTATE = 0, 1, 2
+ANIMATIONS = (ANIM_OFF, ANIM_SLIDE, ANIM_ROTATE)
 SET_RESULTS = {0: "ok", 1: "format", 2: "count", 3: "unknown mode", 4: "duplicate", 5: "BT must stay",
-               6: "unused bits", 7: "header"}
+               6: "unused bits", 7: "header", 8: "animation"}
 # mode kinds (knob/modes.h ModeKind) -> names as the knob shows them. Unknown kinds show as 'Mode n'
 MODE_NAMES = {0: "Volume", 1: "Scroll", 2: "Timer", 3: "HTTP", 4: "Toy", 5: "BT", 7: "Radial"}
 MODE_BT = 5
@@ -100,7 +105,7 @@ def volume_report(state, route=None, direct_control=False, browser_scroll=False)
     return [REPORT_ID] + r
 
 
-def settings_out(cmd, order=None, rev_v=False, rev_h=False, col_v=0, col_h=0):
+def settings_out(cmd, order=None, rev_v=False, rev_h=False, col_v=0, col_h=0, animation=None):
     """Output report (with Report ID first, as hidapi writes it)."""
     r = [0] * 63
     r[0], r[1], r[2] = cmd, ord("K"), ord("S")
@@ -111,6 +116,10 @@ def settings_out(cmd, order=None, rev_v=False, rev_h=False, col_v=0, col_h=0):
         body = [SET_FMT, (REV_V if rev_v else 0) | (REV_H if rev_h else 0), len(order)]
         body += order + [0] * (SET_MAX - len(order)) + _rgb(col_v) + _rgb(col_h)
         r[4:4 + len(body)] = body
+        if animation is not None:
+            if type(animation) is not int or animation not in ANIMATIONS:
+                raise ValueError("animation")
+            r[SET_OFF_ANIM_TAG], r[SET_OFF_ANIM] = SET_ANIM_TAG, animation
     r[62] = sum(r[:62]) & 0xFF
     return [REPORT_ID] + r
 
@@ -129,6 +138,8 @@ def parse_settings(data):
         "result": d[1],
         "result_text": SET_RESULTS.get(d[1], f"code {d[1]}"),
         "format": d[4],
+        "animation": d[SET_OFF_ANIM] if d[SET_OFF_ANIM_TAG] == SET_ANIM_TAG
+                     and d[SET_OFF_ANIM] in ANIMATIONS else None,
         "order": d[7:7 + n],
         "all": d[30:30 + n_all],
         "rev_v": bool(d[5] & REV_V),

@@ -124,6 +124,8 @@ Give a set the apps it is for, and the agent switches to it when you click such 
 
 ### Knob settings (firmware 1.3.0+)
 
+- **Mode transition (a14+)**: choose disc rotation (default), vertical slide, or off; click Apply to knob to save it on the device.
+
 The settings window's **Knob** button opens the settings kept on the knob itself (not in `config.json`):
 
 - **Mode list**: order (▲▼) and which modes show. BT always stays (pairing needs it).
@@ -225,7 +227,7 @@ The tray, message boxes and settings window take their text from `lang/<code>.js
   USB and Bluetooth). Once a second it writes an output report so the knob can show "agent alive"; the knob does not
   read its content.
 - The settings window's **Knob** button sends the knob one settings report (read, or write on **Apply to knob**):
-  mode order, hidden modes, Scroll direction and colours only — never keys or actions.
+  mode order, hidden modes, Scroll direction, colours and mode animation only — never keys or actions.
 - Reads the foreground window's exe name (and, only if a set uses `titles`, its title) to pick the set.
   Titles are compared in memory and never written anywhere.
 - Reads the knob's battery % from the Windows Bluetooth device properties (SetupAPI), not from the knob directly.

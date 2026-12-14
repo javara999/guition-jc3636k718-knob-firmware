@@ -45,7 +45,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.3.2a13"
+#define FW_VERSION "1.3.2a14"
 #define KNOB_WIFI 0             // 1 = Wi-Fi + HTTP mode (needs secrets.h)
 
 #include <lvgl.h>
@@ -197,7 +197,8 @@ static esp_lcd_panel_io_handle_t lcd_io = NULL;   // kept for the sleep-in comma
 static lv_display_t *disp = NULL;
 static lv_obj_t *arc, *icon, *target, *bat_lbl, *mute_btn, *tlabel, *accel_btn, *accel_lbl, *page_dot[2];
 static lv_obj_t *vol_value, *vol_status, *mute_icon;
-static lv_obj_t *mode_page = NULL, *slide_cv = NULL;
+static lv_obj_t *mode_page = NULL, *slide_cv = NULL, *rotate_cv = NULL;
+static uint8_t mode_animation = MODE_ANIM_ROTATE, active_animation = MODE_ANIM_OFF;
 static bool mode_sliding = false;
 static int8_t mode_swipe_req = 0, slide_dir = 1;
 static PcVolumeState pc_volume_usb, pc_volume_ble;
@@ -333,7 +334,9 @@ static bool on_trans_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_d
 static uint16_t *shot_buf = NULL;              // LCD_W x LCD_H RGB565 (little-endian), PSRAM, allocated on first use
 static bool shot_on = false;
 static uint16_t *slide_buf = NULL;  // separate PSRAM frame for the outgoing page
-static bool slide_capture = false;
+static uint16_t *rotate_buf = NULL;  // incoming page, PSRAM only
+static uint16_t *transition_capture = NULL;
+static bool capture_only = false;
 
 static void frame_copy(uint16_t *buf, const lv_area_t *a, const uint8_t *px) {
   int w = lv_area_get_width(a);
@@ -374,7 +377,10 @@ static void shot_take() {
 
 static void flush_cb(lv_display_t *d, const lv_area_t *a, uint8_t *px) {
   if (shot_on) frame_copy(shot_buf, a, px);
-  if (slide_capture) frame_copy(slide_buf, a, px);
+  if (transition_capture) {
+    frame_copy(transition_capture, a, px);
+    if (capture_only) { lv_display_flush_ready(d); return; }
+  }
   lv_draw_sw_rgb565_swap(px, lv_area_get_size(a));          // panel wants big-endian RGB565
   esp_lcd_panel_draw_bitmap(panel, a->x1, a->y1, a->x2 + 1, a->y2 + 1, px);
 }
@@ -2080,38 +2086,57 @@ static void queue_mode_swipe(int8_t direction) {
 }
 
 static void mode_slide_frame(void *obj, int32_t progress) {
-  lv_obj_set_y((lv_obj_t *)obj, slide_dir * (LCD_H - progress));
-  if (slide_cv && !lv_obj_has_flag(slide_cv, LV_OBJ_FLAG_HIDDEN))
-    lv_obj_set_y(slide_cv, -slide_dir * progress);
+  if (active_animation == MODE_ANIM_ROTATE) {
+    const int32_t turn = slide_dir * MODE_ROTATE_ANGLE;
+    lv_image_set_rotation(slide_cv, turn * progress / LCD_H);
+    lv_image_set_rotation(rotate_cv, turn * (progress - LCD_H) / LCD_H);
+    lv_obj_set_style_image_opa(slide_cv, (LCD_H - progress) * 255 / LCD_H, 0);
+  } else {
+    lv_obj_set_y((lv_obj_t *)obj, slide_dir * (LCD_H - progress));
+    if (slide_cv && !lv_obj_has_flag(slide_cv, LV_OBJ_FLAG_HIDDEN))
+      lv_obj_set_y(slide_cv, -slide_dir * progress);
+  }
 }
 
 static void mode_slide_done(lv_anim_t *a) {
-  lv_obj_set_y(mode_page, 0);
   if (slide_cv) lv_obj_add_flag(slide_cv, LV_OBJ_FLAG_HIDDEN);
+  if (rotate_cv) lv_obj_add_flag(rotate_cv, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_y(mode_page, 0);
+  lv_obj_remove_flag(mode_page, LV_OBJ_FLAG_HIDDEN);
+  active_animation = MODE_ANIM_OFF;
   mode_sliding = false;
+  lv_obj_invalidate(lv_screen_active());
 }
 
-static bool capture_mode_page() {
-  if (!slide_buf)
-    slide_buf = (uint16_t *)heap_caps_malloc(LCD_W * LCD_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (!slide_buf || !disp) return false;
-  if (!slide_cv) {
-    slide_cv = lv_canvas_create(lv_screen_active());
-    if (!slide_cv) return false;
-    lv_canvas_set_buffer(slide_cv, slide_buf, LCD_W, LCD_H, LV_COLOR_FORMAT_RGB565);
-    lv_obj_remove_flag(slide_cv, LV_OBJ_FLAG_CLICKABLE); lv_obj_remove_flag(slide_cv, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(slide_cv, LV_OBJ_FLAG_HIDDEN);
+static bool prepare_frame(lv_obj_t **cv, uint16_t **buf) {
+  if (!*buf) *buf = (uint16_t *)heap_caps_malloc(LCD_W * LCD_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!*buf || !disp) return false;
+  if (!*cv) {
+    *cv = lv_canvas_create(lv_screen_active());
+    if (!*cv) return false;
+    lv_canvas_set_buffer(*cv, *buf, LCD_W, LCD_H, LV_COLOR_FORMAT_RGB565);
+    lv_obj_remove_flag(*cv, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(*cv, LV_OBJ_FLAG_SCROLLABLE);
+    lv_image_set_pivot(*cv, LCD_W / 2, LCD_H / 2);
+    lv_image_set_antialias(*cv, false);         // short rotation; save software rendering time
   }
-  lv_obj_add_flag(slide_cv, LV_OBJ_FLAG_HIDDEN);
-  memset(slide_buf, 0, LCD_W * LCD_H * 2);
-  slide_capture = true;
-  lv_obj_invalidate(lv_screen_active());
-  lv_refr_now(disp);
-  slide_capture = false;
-  lv_obj_set_pos(slide_cv, 0, 0);
-  lv_obj_move_foreground(slide_cv);
-  lv_obj_invalidate(slide_cv);
+  lv_obj_add_flag(*cv, LV_OBJ_FLAG_HIDDEN);
+  lv_image_set_rotation(*cv, 0);
+  lv_obj_set_style_image_opa(*cv, LV_OPA_COVER, 0);
+  lv_obj_set_pos(*cv, 0, 0);
   return true;
+}
+
+static void capture_frame(lv_obj_t *cv, uint16_t *buf, bool only) {
+  memset(buf, 0, LCD_W * LCD_H * 2);
+  transition_capture = buf;
+  capture_only = only;
+  lv_obj_invalidate(lv_screen_active());
+  lv_refr_now(disp);                           // flush_cb copies before the LCD's byte swap
+  transition_capture = NULL;
+  capture_only = false;
+  lv_image_cache_drop(lv_image_get_src(cv));
+  lv_obj_invalidate(cv);
 }
 
 static void mode_swipe_tick() {
@@ -2124,7 +2149,15 @@ static void mode_swipe_tick() {
   const char *from = MODES[cur_mode].name;
   mode_sliding = true;
   slide_dir = direction;
-  bool captured = capture_mode_page();
+  active_animation = mode_animation;
+  bool captured = false;
+  if (active_animation != MODE_ANIM_OFF) {
+    captured = prepare_frame(&slide_cv, &slide_buf);
+    if (captured) capture_frame(slide_cv, slide_buf, false);
+    if (active_animation == MODE_ANIM_ROTATE &&
+        (!captured || !prepare_frame(&rotate_cv, &rotate_buf)))
+      active_animation = MODE_ANIM_SLIDE;
+  }
   if (MODES[cur_mode].kind == MODE_AGENT)
     agent_send(AGENT_EV_SWIPE_V, 1);            // close/unpin the PC menu when leaving Radial
   browser_manual_mode();
@@ -2142,15 +2175,33 @@ static void mode_swipe_tick() {
   haptic_fx(HAP_MODE_JUMP, true);
   DLog.printf("[mode] swipe %s %s -> %s\n", direction > 0 ? "up" : "down", from, MODES[cur_mode].name);
 
-  // If PSRAM allocation fails, animate only the incoming page.
-  lv_obj_set_y(mode_page, slide_dir * LCD_H);
-  if (captured) lv_obj_remove_flag(slide_cv, LV_OBJ_FLAG_HIDDEN);
+  if (active_animation == MODE_ANIM_OFF) {
+    mode_slide_done(NULL);
+    return;
+  }
+  if (active_animation == MODE_ANIM_ROTATE) {
+    // Render the incoming screen to PSRAM without flashing it on the LCD.
+    capture_frame(rotate_cv, rotate_buf, true);
+    lv_obj_add_flag(mode_page, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(rotate_cv);
+    lv_obj_move_foreground(slide_cv);
+    lv_obj_remove_flag(rotate_cv, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(slide_cv, LV_OBJ_FLAG_HIDDEN);
+    mode_slide_frame(mode_page, 0);
+  } else {
+    // Low-memory fallback: slide the live incoming page, optionally with the old snapshot.
+    lv_obj_set_y(mode_page, slide_dir * LCD_H);
+    if (captured) {
+      lv_obj_move_foreground(slide_cv);
+      lv_obj_remove_flag(slide_cv, LV_OBJ_FLAG_HIDDEN);
+    }
+  }
   lv_anim_t a;
   lv_anim_init(&a);
   lv_anim_set_var(&a, mode_page);
   lv_anim_set_exec_cb(&a, mode_slide_frame);
   lv_anim_set_values(&a, 0, LCD_H);
-  lv_anim_set_duration(&a, MODE_SLIDE_MS);
+  lv_anim_set_duration(&a, active_animation == MODE_ANIM_ROTATE ? MODE_ROTATE_MS : MODE_SLIDE_MS);
   lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
   lv_anim_set_completed_cb(&a, mode_slide_done);
   if (!lv_anim_start(&a)) mode_slide_done(NULL);
@@ -2909,6 +2960,8 @@ static void settings_load() {
     if (rc == SET_OK) { memcpy(mode_order, ord, n); n_visible = (int)n; }
     else DLog.printf("[set] stored order rejected (%d) -> all modes\n", rc);
   }
+  mode_animation = prefs.getUChar("mode_anim", MODE_ANIM_ROTATE);
+  if (!valid_mode_animation(mode_animation)) mode_animation = MODE_ANIM_ROTATE;
   rev_v = prefs.getBool("rev_v", false);
   rev_h = prefs.getBool("rev_h", false);
   col_v = prefs.getUInt("col_v", RING_SCROLL_V_FLASH) & 0xFFFFFF;
@@ -2929,6 +2982,8 @@ static void settings_reply(uint8_t result, bool ble) {
   r[SET_OFF_NALL] = N_MODES;
   for (int i = 0; i < N_MODES; i++) r[SET_OFF_ALL + i] = MODES[i].kind;
   strncpy((char *)r + SET_OFF_FW, FW_VERSION, SET_FW_LEN);
+  r[SET_OFF_ANIM_TAG] = SET_ANIM_TAG;
+  r[SET_OFF_ANIM] = mode_animation;
   r[SET_OFF_SUM] = set_sum(r);
   bool ok = ble ? bt_notify(bt_h_agent, bt_v_agent, r, sizeof r) : (usb_live() && AgentHID.write(r, sizeof r) == sizeof r);
   if (ok) agent_seq++;
@@ -2953,6 +3008,7 @@ static bool settings_handle(const uint8_t *r, bool ble) {
   uint8_t rev = r[SET_OFF_REV];
   if (r[SET_OFF_BODY] != SET_FMT_VER) rc = SET_E_FMT;
   else if (rev & ~(SET_REV_V | SET_REV_H)) rc = SET_E_BITS;
+  else if (r[SET_OFF_ANIM_TAG] == SET_ANIM_TAG && !valid_mode_animation(r[SET_OFF_ANIM])) rc = SET_E_ANIM;
   else rc = set_check_order(r + SET_OFF_KINDS, r[SET_OFF_N], ord);
   if (rc != SET_OK) {
     DLog.printf("[set] write rejected (%d) via %s - nothing changed\n", rc, ble ? "ble" : "usb");
@@ -2970,6 +3026,11 @@ static bool settings_handle(const uint8_t *r, bool ble) {
     prefs.putBytes("order", kinds, n);
     memcpy(mode_order, ord, n);
     n_visible = n;
+    writes++;
+  }
+  if (r[SET_OFF_ANIM_TAG] == SET_ANIM_TAG && mode_animation != r[SET_OFF_ANIM]) {
+    mode_animation = r[SET_OFF_ANIM];
+    prefs.putUChar("mode_anim", mode_animation);
     writes++;
   }
   if (nv != rev_v) { rev_v = nv; prefs.putBool("rev_v", nv); writes++; }

@@ -142,6 +142,7 @@ class Api:
     def _knob_view(rep):
         return {"ok": True, "result": rep["result"], "result_text": rep["result_text"], "fw": rep["fw"],
                 "order": rep["order"], "all": rep["all"], "rev_v": rep["rev_v"], "rev_h": rep["rev_h"],
+                "animation": rep["animation"],
                 "col_v": "#%06x" % rep["col_v"], "col_h": "#%06x" % rep["col_h"],
                 "names": {str(k): hid_log.mode_name(k) for k in rep["all"]}, "bt": hid_log.MODE_BT}
 
@@ -163,7 +164,7 @@ class Api:
         try:
             report = hid_log.settings_out(hid_log.SET_WRITE, [int(k) for k in s["order"]], bool(s["rev_v"]),
                                           bool(s["rev_h"]), int(s["col_v"].lstrip("#"), 16),
-                                          int(s["col_h"].lstrip("#"), 16))
+                                          int(s["col_h"].lstrip("#"), 16), animation=s.get("animation"))
         except (KeyError, ValueError, TypeError, AttributeError) as e:
             return {"ok": False, "error": str(e)}
         return self._knob_call(report)

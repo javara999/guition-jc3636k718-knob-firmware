@@ -104,7 +104,7 @@ knob (e.g. the Waveshare one). Use that board's own pins.
 | **BT** | browse 3 Bluetooth slots | connect / pair | trash icon = forget |
 | **Radial** | events for the [PC agent](pc_agent/) | event (double tap → Scroll) | swipe sideways = switch shortcut set. USB or Bluetooth |
 
-- Swipe up/down to cycle the visible modes in configured order (wrap at both ends, 300 ms slide). Scroll enters its first page. Horizontal gestures are unchanged. Leaving Radial closes the PC menu.
+- Swipe up/down to cycle the visible modes in configured order (wrap at both ends; default 360 ms disc rotation, selectable vertical slide or instant transition in PC agent Knob settings). Scroll enters its first page. Horizontal gestures are unchanged. Leaving Radial closes the PC menu.
 - Long-press the screen → mode list (turn or swipe, tap anywhere to pick). The last mode is remembered.
 - **Double tap** jumps straight between **Scroll** and **Radial** (wherever they are in the list). On Scroll a single
   tap therefore switches the axis 0.4 s late; on Radial the first tap still goes to the agent at once.
