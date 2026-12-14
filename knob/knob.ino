@@ -45,7 +45,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.3.2a15"
+#define FW_VERSION "1.3.2a16"
 #define KNOB_WIFI 0             // 1 = Wi-Fi + HTTP mode (needs secrets.h)
 
 #include <lvgl.h>
@@ -2091,7 +2091,8 @@ static void flip_frame(int32_t progress) {
   const float angle = 3.14159265f * progress / LCD_H;
   const bool incoming = progress * 2 >= LCD_H;
   const float c = fabsf(cosf(angle));
-  const float k = slide_dir * (incoming ? -1.0f : 1.0f) * 0.22f * sinf(angle) / (LCD_H / 2.0f);
+  // Up swipe: outgoing top edge recedes and bottom edge approaches; down swipe reverses it.
+  const float k = -slide_dir * (incoming ? -1.0f : 1.0f) * 0.22f * sinf(angle) / (LCD_H / 2.0f);
   const uint16_t *src = incoming ? rotate_buf : slide_buf;
   const int cx = LCD_W / 2, cy = LCD_H / 2;
   memset(flip_buf, 0, LCD_W * LCD_H * 2);
