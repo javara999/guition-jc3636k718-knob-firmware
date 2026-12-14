@@ -45,7 +45,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.3.2a14"
+#define FW_VERSION "1.3.2a15"
 #define KNOB_WIFI 0             // 1 = Wi-Fi + HTTP mode (needs secrets.h)
 
 #include <lvgl.h>
@@ -335,6 +335,8 @@ static uint16_t *shot_buf = NULL;              // LCD_W x LCD_H RGB565 (little-e
 static bool shot_on = false;
 static uint16_t *slide_buf = NULL;  // separate PSRAM frame for the outgoing page
 static uint16_t *rotate_buf = NULL;  // incoming page, PSRAM only
+static uint16_t *flip_buf = NULL;
+static lv_obj_t *flip_cv = NULL;
 static uint16_t *transition_capture = NULL;
 static bool capture_only = false;
 
@@ -2085,7 +2087,42 @@ static void queue_mode_swipe(int8_t direction) {
   mode_swipe_req = direction;                 // defer redraw until outside LVGL's input callback
 }
 
+static void flip_frame(int32_t progress) {
+  const float angle = 3.14159265f * progress / LCD_H;
+  const bool incoming = progress * 2 >= LCD_H;
+  const float c = fabsf(cosf(angle));
+  const float k = slide_dir * (incoming ? -1.0f : 1.0f) * 0.22f * sinf(angle) / (LCD_H / 2.0f);
+  const uint16_t *src = incoming ? rotate_buf : slide_buf;
+  const int cx = LCD_W / 2, cy = LCD_H / 2;
+  memset(flip_buf, 0, LCD_W * LCD_H * 2);
+  if (c < 0.015f) {
+    memcpy(flip_buf + cy * LCD_W, src + cy * LCD_W, LCD_W * 2);
+  } else {
+    for (int y = 0; y < LCD_H; ++y) {
+      const float v = y - cy, den = c - k * v;
+      if (den <= 0.0f) continue;
+      const float sy = v / den, scale = 1.0f + k * sy;
+      const int iy = (int)roundf(sy) + cy;
+      if (iy < 0 || iy >= LCD_H) continue;
+      const int step = (int)(scale * 65536.0f);
+      int32_t sx = (cx << 16) - cx * step + 32768;
+      uint16_t *dst = flip_buf + y * LCD_W;
+      const uint16_t *row = src + iy * LCD_W;
+      for (int x = 0; x < LCD_W; ++x, sx += step) {
+        const int ix = sx >> 16;
+        if (ix >= 0 && ix < LCD_W) dst[x] = row[ix];
+      }
+    }
+  }
+  lv_image_cache_drop(lv_image_get_src(flip_cv));
+  lv_obj_invalidate(flip_cv);
+}
+
 static void mode_slide_frame(void *obj, int32_t progress) {
+  if (active_animation == MODE_ANIM_FLIP) {
+    flip_frame(progress);
+    return;
+  }
   if (active_animation == MODE_ANIM_ROTATE) {
     const int32_t turn = slide_dir * MODE_ROTATE_ANGLE;
     lv_image_set_rotation(slide_cv, turn * progress / LCD_H);
@@ -2101,6 +2138,7 @@ static void mode_slide_frame(void *obj, int32_t progress) {
 static void mode_slide_done(lv_anim_t *a) {
   if (slide_cv) lv_obj_add_flag(slide_cv, LV_OBJ_FLAG_HIDDEN);
   if (rotate_cv) lv_obj_add_flag(rotate_cv, LV_OBJ_FLAG_HIDDEN);
+  if (flip_cv) lv_obj_add_flag(flip_cv, LV_OBJ_FLAG_HIDDEN);
   lv_obj_set_y(mode_page, 0);
   lv_obj_remove_flag(mode_page, LV_OBJ_FLAG_HIDDEN);
   active_animation = MODE_ANIM_OFF;
@@ -2154,8 +2192,10 @@ static void mode_swipe_tick() {
   if (active_animation != MODE_ANIM_OFF) {
     captured = prepare_frame(&slide_cv, &slide_buf);
     if (captured) capture_frame(slide_cv, slide_buf, false);
-    if (active_animation == MODE_ANIM_ROTATE &&
+    if ((active_animation == MODE_ANIM_ROTATE || active_animation == MODE_ANIM_FLIP) &&
         (!captured || !prepare_frame(&rotate_cv, &rotate_buf)))
+      active_animation = MODE_ANIM_SLIDE;
+    if (active_animation == MODE_ANIM_FLIP && !prepare_frame(&flip_cv, &flip_buf))
       active_animation = MODE_ANIM_SLIDE;
   }
   if (MODES[cur_mode].kind == MODE_AGENT)
@@ -2179,7 +2219,13 @@ static void mode_swipe_tick() {
     mode_slide_done(NULL);
     return;
   }
-  if (active_animation == MODE_ANIM_ROTATE) {
+  if (active_animation == MODE_ANIM_FLIP) {
+    capture_frame(rotate_cv, rotate_buf, true);
+    lv_obj_add_flag(mode_page, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(flip_cv);
+    flip_frame(0);
+    lv_obj_remove_flag(flip_cv, LV_OBJ_FLAG_HIDDEN);
+  } else if (active_animation == MODE_ANIM_ROTATE) {
     // Render the incoming screen to PSRAM without flashing it on the LCD.
     capture_frame(rotate_cv, rotate_buf, true);
     lv_obj_add_flag(mode_page, LV_OBJ_FLAG_HIDDEN);
@@ -2201,7 +2247,7 @@ static void mode_swipe_tick() {
   lv_anim_set_var(&a, mode_page);
   lv_anim_set_exec_cb(&a, mode_slide_frame);
   lv_anim_set_values(&a, 0, LCD_H);
-  lv_anim_set_duration(&a, active_animation == MODE_ANIM_ROTATE ? MODE_ROTATE_MS : MODE_SLIDE_MS);
+  lv_anim_set_duration(&a, active_animation == MODE_ANIM_FLIP ? 400 : (active_animation == MODE_ANIM_ROTATE ? MODE_ROTATE_MS : MODE_SLIDE_MS));
   lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
   lv_anim_set_completed_cb(&a, mode_slide_done);
   if (!lv_anim_start(&a)) mode_slide_done(NULL);

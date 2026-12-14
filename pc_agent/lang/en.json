@@ -150,6 +150,7 @@
     "knob.bt_stays": "always shown (pairing)",
     "knob.animation": "Mode transition",
     "knob.anim_rotate": "Disc rotation (clockwise / counterclockwise)",
+    "knob.anim_flip": "Horizontal axis 3D flip",
     "knob.anim_slide": "Vertical slide",
     "knob.anim_off": "Off (instant)",
     "knob.anim_hint": "Saved on the knob. Swipe up/down to switch modes.",

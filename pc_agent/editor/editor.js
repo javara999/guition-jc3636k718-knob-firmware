@@ -472,7 +472,7 @@ function knobLock(locked) {
 function knobShow(r) {
   const rows = r.order.map((k) => ({ kind: k, on: true }));
   for (const k of r.all) if (!r.order.includes(k)) rows.push({ kind: k, on: false });
-  knob = { rows, bt: r.bt, names: r.names, animationSupported: [0, 1, 2].includes(r.animation) };
+  knob = { rows, bt: r.bt, names: r.names, animationSupported: [0, 1, 2, 3].includes(r.animation) };
   $("knob-fw").textContent = T("knob.fw", { v: r.fw });
   $("knob-rev-v").checked = r.rev_v;
   $("knob-rev-h").checked = r.rev_h;
@@ -480,6 +480,9 @@ function knobShow(r) {
   $("knob-col-h").value = r.col_h;
   knobLock(false);
   $("knob-animation").value = knob.animationSupported ? String(r.animation) : "1";
+  const fw = /^1\.3\.2a(\d+)$/.exec(r.fw);
+  $("knob-animation").querySelector('[value="3"]').disabled =
+    !knob.animationSupported || (fw ? Number(fw[1]) < 15 : r.animation !== 3);
   $("knob-animation").disabled = !knob.animationSupported;
   $("knob-animation-hint").textContent = T(knob.animationSupported ? "knob.anim_hint" : "knob.anim_upgrade");
   renderKnobModes();

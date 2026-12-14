@@ -103,8 +103,8 @@ static inline int cycle_mode(const uint8_t *order, int count, int current, int d
 #define MODE_SLIDE_MS       300         // vertical mode transition
 #define MODE_ROTATE_MS      360         // disc turn and crossfade
 #define MODE_ROTATE_ANGLE   600         // 60 degrees, in LVGL tenths of a degree
-enum ModeAnimation : uint8_t { MODE_ANIM_OFF=0, MODE_ANIM_SLIDE=1, MODE_ANIM_ROTATE=2 };
-static inline bool valid_mode_animation(uint8_t v) { return v <= MODE_ANIM_ROTATE; }
+enum ModeAnimation : uint8_t { MODE_ANIM_OFF=0, MODE_ANIM_SLIDE=1, MODE_ANIM_ROTATE=2, MODE_ANIM_FLIP=3 };
+static inline bool valid_mode_animation(uint8_t v) { return v <= MODE_ANIM_FLIP; }
 // Media page: one detent = one track; detents within this time after a skip are dropped (no double skips)
 #define MEDIA_SKIP_LOCK_MS  400
 
