@@ -9,6 +9,19 @@ and were never published. Their changes are included in the next published versi
 
 ---
 
+## PC agent — 2026-12-14 (safe 3.5 mm output switching)
+
+- When switching from PC playback to the knob's analog 3.5 mm output, pre-limit the *knob's own* Windows endpoint to no more than 25%, or the current source volume if it is lower.
+- Preserve source mute when switching; never increase or unmute an existing knob endpoint.
+- Read back the actual endpoint level before changing the Windows default playback device. If the level cannot be set or verified, refuse the switch and keep the PC output.
+- Pre-arm the knob audio endpoint at agent connection and after leaving it, so it is not left at a dangerous remembered high volume.
+- Other PC audio endpoints and communications defaults remain unchanged; intentional adjustments while the jack stays selected remain possible.
+- Automated PC-agent tests: 32 passed. Confirmed on connected Windows 10 PC that the knob's volume changed from 28% to 25% and the setting was verified. No firmware flashing required.
+
+**한국어 요약:** 3.5mm 출력 전환 전에 노브 오디오 볼륨을 25% 이하(기존 PC 볼륨이 더 낮으면 해당 값)로 제한합니다. 설정을 검증하지 못하면 전환을 취소하며, 음소거를 유지합니다. 실기에서 28% → 25% 정상 적용을 확인했습니다.
+
+---
+
 ## 1.3.2a17 — 2026-12-14 (Windows USB Audio compatibility)
 
 - **USB Audio Code 10 fix:** The previous firmware builds had used the stock Arduino-ESP32 USB library, causing Windows 10 to enumerate UAC1 AudioControl and AudioStreaming as separate devices. Now the UAC1 Interface Association Descriptor (IAD) patch is explicitly included in the build.

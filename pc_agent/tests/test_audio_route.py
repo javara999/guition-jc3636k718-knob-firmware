@@ -20,6 +20,16 @@ class RouteTests(unittest.TestCase):
                        "other": ("Monitor", "HDMI", ""),
                        "knob": ("Headphones (TinyUSB UAC1)", "TinyUSB UAC1", "44BD8D6E411C")}
         self.calls = []
+        self.protected = []
+        self.source_state = (20, False)
+        self.volume_read = patch.object(ar.volume_sync, "read_volume",
+                                        side_effect=lambda: self.source_state)
+        self.volume_guard = patch.object(ar.volume_sync, "prepare_safe_output",
+                                         side_effect=self.prepare_output)
+        self.volume_read.start()
+        self.volume_guard.start()
+        self.addCleanup(self.volume_read.stop)
+        self.addCleanup(self.volume_guard.stop)
         self.snap = patch.object(ar, "snapshot", side_effect=lambda: (self.current, self.active))
         self.change = patch.object(ar, "change_defaults", side_effect=self.change_defaults)
         self.snap.start()
@@ -27,6 +37,10 @@ class RouteTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(self.snap.stop)
         self.addCleanup(self.change.stop)
+
+    def prepare_output(self, endpoint, ceiling, mute=False):
+        self.protected.append((endpoint, ceiling, mute, self.current))
+        return ((100, False), (ceiling, mute))
 
     def change_defaults(self, before, after, active):
         self.assertEqual(before, self.current)
@@ -78,6 +92,51 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.router.toggle(), ar.ERROR)
         self.assertEqual(self.current, ("knob", "knob"))
         self.assertEqual(len(self.calls), 1)
+
+    def test_volume_is_prepared_before_jack_becomes_default(self):
+        self.source_state = (100, False)
+        self.assertEqual(self.router.toggle(), ar.KNOB)
+        self.assertEqual(self.protected, [("knob", 25, False, self.normal)])
+        self.assertEqual(self.current, ("knob", "knob"))
+        self.assertEqual(self.router.toggle(), ar.PC)
+        self.assertEqual(len(self.protected), 1)
+        self.assertEqual(self.current, self.normal)
+
+    def test_quiet_pc_volume_is_also_respected(self):
+        self.source_state = (13, True)
+        self.assertEqual(self.router.toggle(), ar.KNOB)
+        self.assertEqual(self.protected[0][:3], ("knob", 13, True))
+
+    def test_volume_set_failure_cancels_switch(self):
+        with patch.object(ar.volume_sync, "prepare_safe_output",
+                          side_effect=OSError("audio endpoint not available")):
+            self.assertEqual(self.router.toggle(), ar.ERROR)
+        self.assertEqual(self.current, self.normal)
+        self.assertFalse(self.calls)
+
+    def test_unverified_volume_cancels_switch(self):
+        with patch.object(ar.volume_sync, "prepare_safe_output",
+                          side_effect=OSError("Unsafe playback volume")):
+            self.assertEqual(self.router.toggle(), ar.ERROR)
+        self.assertEqual(self.current, self.normal)
+        self.assertFalse(self.calls)
+
+    def test_startup_guard_and_manual_switch(self):
+        # Safety on agent startup; do not re-clamp while the jack remains active.
+        self.current = ("knob", "knob")
+        self.assertEqual(self.router.status(safeguard=True), ar.KNOB)
+        self.assertEqual(self.router.status(safeguard=True), ar.KNOB)
+        self.assertEqual(len(self.protected), 1)
+        self.assertEqual(self.protected[0][:3], ("knob", 25, False))
+        # Once a user switches away, pre-arm the jack again for the next time.
+        self.current = self.normal
+        self.assertEqual(self.router.status(safeguard=True), ar.PC)
+        self.assertEqual(len(self.protected), 2)
+
+    def test_first_connection_prearms_jack_with_pc_selected(self):
+        self.assertEqual(self.router.status(safeguard=True), ar.PC)
+        self.assertEqual(self.protected[0][:3], ("knob", 25, False))
+        self.assertEqual(self.current, self.normal)
 
     def test_heartbeat_backwards_compatible(self):
         for route in range(4):

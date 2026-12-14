@@ -40,6 +40,7 @@ class EndpointVolumeTests(unittest.TestCase):
             return invoke
 
         for p in (patch.object(vs, "default_endpoint_volume", endpoint),
+                  patch.object(vs, "named_endpoint_volume", lambda endpoint_id: endpoint()),
                   patch.object(vs, "_read_endpoint", read),
                   patch.object(vs, "_method", method)):
             p.start()
@@ -70,6 +71,40 @@ class EndpointVolumeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 vs.step_volume(n)
         self.assertFalse(self.calls)
+
+    def test_prepare_safe_level_before_output_switch(self):
+        self.level = 1.0
+        previous, after = vs.prepare_safe_output("knob", 25)
+        self.assertEqual((previous, after), ((100, False), (25, False)))
+        self.assertEqual(self.calls, [7])
+
+    def test_safe_level_never_raises_an_already_quiet_output(self):
+        self.level = .12
+        self.muted = True
+        self.assertEqual(vs.prepare_safe_output("knob", 25),
+                         ((12, True), (12, True)))
+        self.assertFalse(self.calls)
+
+    def test_mute_is_carried_to_output(self):
+        self.level = .99
+        self.assertEqual(vs.prepare_safe_output("knob", 20, mute=True),
+                         ((99, False), (20, True)))
+        self.assertEqual(self.calls, [7, 14])
+
+    def test_unverified_volume_must_refuse_switch(self):
+        self.level = 1.0
+
+        def ignore_write(endpoint, index, *args):
+            return lambda *values: 0
+
+        with patch.object(vs, "_method", ignore_write):
+            with self.assertRaisesRegex(OSError, "Unsafe playback volume"):
+                vs.prepare_safe_output("knob", 25)
+
+    def test_reject_unsafe_ceiling(self):
+        for invalid in (-1, 101, float("nan"), None):
+            with self.assertRaises(ValueError):
+                vs.prepare_safe_output("knob", invalid)
 
     def test_capability_report(self):
         r = hid_log.volume_report((28, False), 1, direct_control=True)

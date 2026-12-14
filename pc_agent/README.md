@@ -2,6 +2,8 @@
 
 Firmware a13 and later: vertical swipes switch knob modes; leaving Radial closes the PC menu. The vertical-swipe controls below apply to legacy firmware through a12.
 
+**3.5 mm output safety:** When switching from a PC speaker to the knob's headphone/line-out jack, the agent first caps the knob's independent Windows playback level at **25%** (or the current PC level if lower). If it cannot confirm the safe volume, the switch is canceled. PC volume is unchanged. On agent connection or after leaving the jack, the knob endpoint is pre-armed at 25% or below; once you have switched, you can adjust it normally. This safety guard works in the agent and does not require a firmware update.
+
 **Version 0.6.0** · [한국어](README.ko.md)
 
 <img src="../docs/screens/agent-in-use.png" width="640" alt="radial menu over PowerPoint">

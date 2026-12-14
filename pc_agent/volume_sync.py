@@ -77,6 +77,34 @@ def default_endpoint_volume():
             raw_ole32.CoUninitialize()
 
 
+@contextlib.contextmanager
+def named_endpoint_volume(endpoint_id):
+    """Open one specifically identified playback endpoint, without changing Windows defaults."""
+    if not isinstance(endpoint_id, str) or not endpoint_id:
+        raise ValueError("Invalid playback endpoint ID")
+    enumerator, device, endpoint = C.c_void_p(), C.c_void_p(), C.c_void_p()
+    hr = raw_ole32.CoInitializeEx(None, 0)
+    own_init = hr >= 0
+    if not own_init and (hr & 0xffffffff) != 0x80010106:
+        _check(hr)
+    try:
+        _check(raw_ole32.CoCreateInstance(C.byref(CLSID_ENUMERATOR), None, 1,
+                                          C.byref(IID_ENUMERATOR), C.byref(enumerator)))
+        # IMMDeviceEnumerator::GetDevice (not GetDefaultAudioEndpoint).
+        _check(_method(enumerator, 5, HRESULT, C.c_wchar_p, C.POINTER(C.c_void_p))(
+            enumerator, endpoint_id, C.byref(device)))
+        _check(_method(device, 3, HRESULT, C.POINTER(GUID), C.c_ulong, C.c_void_p,
+                       C.POINTER(C.c_void_p))(device, C.byref(IID_ENDPOINT_VOLUME),
+                                              23, None, C.byref(endpoint)))
+        yield endpoint
+    finally:
+        _release(endpoint)
+        _release(device)
+        _release(enumerator)
+        if own_init:
+            raw_ole32.CoUninitialize()
+
+
 def _read_endpoint(endpoint):
     scalar, muted = C.c_float(), W.BOOL()
     _check(_method(endpoint, 9, HRESULT, C.POINTER(C.c_float))(endpoint, C.byref(scalar)))
@@ -86,6 +114,29 @@ def _read_endpoint(endpoint):
 
 def _display_state(scalar, muted):
     return max(0, min(100, int(scalar * 100 + 0.5))), muted
+
+
+def prepare_safe_output(endpoint_id, ceiling_percent, mute=False):
+    """Lower ONLY the specified endpoint before routing to it; never raise level or unmute.
+
+    Verify the setting took effect. A failed USB audio request must stop the route
+    switch rather than risking the previous 100% device volume.
+    """
+    if not isinstance(ceiling_percent, (int, float)) or not 0 <= ceiling_percent <= 100:
+        raise ValueError("Invalid safe volume limit")
+    ceiling = ceiling_percent / 100.0
+    with named_endpoint_volume(endpoint_id) as endpoint:
+        prior, prior_mute = _read_endpoint(endpoint)
+        if prior > ceiling:
+            _check(_method(endpoint, 7, HRESULT, C.c_float, C.POINTER(GUID))(
+                endpoint, ceiling, None))
+        if mute and not prior_mute:
+            _check(_method(endpoint, 14, HRESULT, W.BOOL, C.POINTER(GUID))(
+                endpoint, True, None))
+        actual, actual_mute = _read_endpoint(endpoint)
+        if actual > ceiling + 0.005 or (mute and not actual_mute):
+            raise OSError("Unsafe playback volume: audio endpoint did not accept safe level")
+        return _display_state(prior, prior_mute), _display_state(actual, actual_mute)
 
 
 def read_volume():

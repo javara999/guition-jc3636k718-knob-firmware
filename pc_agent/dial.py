@@ -95,7 +95,7 @@ class Dial:
                     if now - last_route_poll >= 1.0:
                         last_route_poll = now
                         try:
-                            route = router.status(usb, usb_serial)
+                            route = router.status(usb, usb_serial, safeguard=True)
                             route_error = False
                         except (OSError, ValueError) as e:
                             route = audio_route.ERROR

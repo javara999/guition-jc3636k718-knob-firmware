@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import time
 
+import volume_sync
 from volume_sync import GUID, HRESULT, raw_ole32, _check, _method, _release, CLSID_ENUMERATOR, IID_ENUMERATOR
 
 CLSID_POLICY = GUID.parse("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9")
@@ -18,6 +19,7 @@ IID_POLICY = GUID.parse("F8679F50-850A-41CF-9C72-430F290290C8")
 KNOB_NAMES = ("desk knob audio", "tinyusb uac1")
 ROLES = (0, 1)  # eConsole, eMultimedia; leave eCommunications alone
 UNAVAILABLE, PC, KNOB, ERROR = range(4)
+SAFE_KNOB_MAX_PERCENT = 25  # conservative 3.5 mm output level on every route change
 
 
 class PROPERTYKEY(C.Structure):
@@ -206,6 +208,8 @@ class AudioRouter:
         self.path = Path(path or (Path(os.environ.get("LOCALAPPDATA", str(Path.home())))
                                  / "desk_agent" / "audio-route.json"))
         self.previous = (None, None)
+        self._guarded_target = None
+        self._was_active_knob = False
         self.error_until = 0
         try:
             saved = json.loads(self.path.read_text(encoding="utf-8"))["previous"]
@@ -223,14 +227,36 @@ class AudioRouter:
         os.replace(tmp, self.path)
         self.previous = devices
 
-    def status(self, usb=True, serial=None):
+    def _protect_knob(self, target, source_state=None):
+        ceiling = SAFE_KNOB_MAX_PERCENT
+        if source_state is not None:
+            ceiling = min(ceiling, source_state[0])
+        # A muted source must not start playing when routed to the jack.
+        mute = bool(source_state[1]) if source_state is not None else False
+        before, after = volume_sync.prepare_safe_output(target, ceiling, mute=mute)
+        self._guarded_target = target
+        if before != after:
+            print(f"[route] safe jack volume {before[0]}% -> {after[0]}%"
+                  f" (limit {ceiling}%, mute={after[1]})", flush=True)
+
+    def status(self, usb=True, serial=None, safeguard=False):
         before, active = snapshot()
         targets = knob_ids(active, serial)
         # Keep last normal output even when the knob is initially absent.
         if all(x in active and x not in targets for x in before):
             self._remember(before)
         if not usb or len(targets) != 1:
+            self._guarded_target = None
+            self._was_active_knob = False
             return UNAVAILABLE
+        if safeguard:
+            target = targets[0]
+            active_now = target in before
+            # Arm the jack at agent connect, and again after leaving it. Never
+            # override deliberate user adjustments while it remains selected.
+            if self._guarded_target != target or (self._was_active_knob and not active_now):
+                self._protect_knob(target)
+            self._was_active_knob = active_now
         if time.monotonic() < self.error_until:
             return ERROR
         return KNOB if before[0] == targets[0] else PC
@@ -257,8 +283,19 @@ class AudioRouter:
                     self._remember(old)
                 else:
                     raise OSError("Current playback endpoint unavailable")
+                # Fail closed: never switch first and adjust the jack later.
+                try:
+                    source_state = volume_sync.read_volume()
+                except (OSError, ValueError):
+                    source_state = None  # Still enforce the 25% hard ceiling.
+                self._protect_knob(target, source_state)
                 after = (target, target)
             change_defaults(before, after, active)
+            if after[0] != target:
+                self._guarded_target = None
+                self._was_active_knob = False
+            else:
+                self._was_active_knob = True
             print(f"[route] selected {'knob' if after[0] == target else 'previous playback'}", flush=True)
             return KNOB if after[0] == target else PC
         except (OSError, ValueError) as exc:
