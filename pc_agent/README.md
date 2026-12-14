@@ -4,7 +4,7 @@ Firmware a13 and later: vertical swipes switch knob modes; leaving Radial closes
 
 **3.5 mm output safety:** When switching from a PC speaker to the knob's headphone/line-out jack, the agent first caps the knob's independent Windows playback level at **25%** (or the current PC level if lower). If it cannot confirm the safe volume, the switch is canceled. PC volume is unchanged. On agent connection or after leaving the jack, the knob endpoint is pre-armed at 25% or below; once you have switched, you can adjust it normally. This safety guard works in the agent and does not require a firmware update.
 
-**Version 0.6.0** · [한국어](README.ko.md)
+**Version 0.7.0** · [한국어](README.ko.md)
 
 <img src="../docs/screens/agent-in-use.png" width="640" alt="radial menu over PowerPoint">
 
@@ -119,8 +119,12 @@ Give a set the apps it is for, and the agent switches to it when you click such 
 - Ignored (no switch): taskbar, desktop, Start, search, Alt+Tab, notifications, Snipping Tool, lock / UAC screens,
   the agent and its settings window. Of `explorer.exe` only File Explorer windows count. Store apps count as the app
   inside the frame, not `ApplicationFrameHost.exe`.
-- A pinned menu redraws with the new set in place. In adjust mode, while dragging, or with a menu the knob opened,
-  the switch waits until that is over.
+- **The menu belongs to the app it was opened for** (0.7.0, like a Windows popup menu): going to another app closes
+  a menu the knob opened (adjust mode included). A pinned menu leaves adjust mode and redraws with the new set in
+  place. Only dragging the pinned menu makes the switch wait until you drop it.
+- A taskbar click can report the old foreground window a few ms late; the agent asks Windows for the real foreground
+  window each time (0.7.0 — before, Chrome tab switches could be missed until the next app change). `agent.log`
+  notes `foreground event X is stale, now Y` when that happens.
 - Foreground changes come from `SetWinEventHook` (no polling). `agent.log` notes `[auto] set -> <set> (<exe>)`.
 - No set has `apps` / `titles` = auto switching is off (configs from 0.4.0 work as before).
 
@@ -146,6 +150,8 @@ build_exe.bat onefile    # dist\desk_agent.exe               (single file, ~10 M
 ```
 
 - Installs pinned versions into a temporary venv, builds with `desk_agent.spec`, deletes the venv.
+- Rebuilding keeps your `config.json`, `usage_log.csv`, `agent.log` and `state.json` in `dist\desk_agent`
+  (0.7.0 — before, a rebuild deleted them).
 - One exe does both: `desk_agent.exe` = agent (tray), `desk_agent.exe --settings` = settings window.
 - Files it writes live **next to the exe**: `config.json`, `usage_log.csv`, `agent.log`.
   If that folder is not writable (e.g. Program Files): `%LOCALAPPDATA%\desk_agent`.
@@ -204,6 +210,10 @@ An **adjust slot** has `cw` + `ccw` instead of `keys` (in the settings window: t
 - The settings window has **Apps (auto switch)** and **Text in the window title** per set (comma separated).
 - Top level: `hotkey` (menu key), `idle_close_s` (auto close, seconds), `size_px` (diameter at 100 % scaling).
 - Top level `language`: `"auto"` (default) or a language file code, see below.
+- Top level `sel_arc_color` / `sel_fill_color` (0.7.0): the selected slot's rim arc (also the adjust-mode arc) and
+  its lighter wedge, as `"#RRGGBB"`. Defaults `#0A84FF` / `#1E2C42`. Also in the settings window (**General**).
+  Pick what stands out on your usual app background — the same menu reads differently over a white sheet and a
+  dark editor.
 - Preview without the agent: `python draw.py 2` → `preview.png` (2 = selected slot, from 0).
 
 ## Language

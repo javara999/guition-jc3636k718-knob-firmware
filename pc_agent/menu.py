@@ -99,6 +99,7 @@ class Menu:
     def apply(self, st):
         """New config: keep the same set, found by name. The caller drops the frames (drop_frames)."""
         self.idle_s, self.base_px = st.idle_s, st.base_px
+        draw.set_colors(st.sel_arc, st.sel_fill)
         cur = getattr(self, "set_name", None)
         self.sets = st.sets
         names = [n for n, _ in self.sets]
@@ -136,14 +137,24 @@ class Menu:
         self.on_set()
 
     def want_set(self, idx, why=""):
-        """Auto switch: now if the menu is closed or pinned and idle; while busy, wait
-        (applied on close / leaving adjust / drop)."""
+        """Auto switch. The menu belongs to the app it was opened for: another app closes a dial-opened
+        menu (adjust included) and a pinned menu leaves adjust, then the set changes at once.
+        Only a drag of the pinned menu waits (applied on drop).
+        Before 0.7.0, waiting until the 3 s close let the old set's keys reach the newly clicked app
+        (VS Code menu still open, click Chrome / YouTube, tap)."""
         if idx == self.set_idx:
             self.auto_pending = None
             return
         if self.busy:
-            self.auto_pending = idx
-            return
+            if self.drag is not None:
+                self.auto_pending = idx
+                return
+            self.auto_pending = None
+            if self.pinned:
+                self.leave_adjust()  # busy + pinned + no drag = adjust mode
+            else:
+                self.close_menu("app_change", self.set_name)
+            print(f"[auto] app changed -> menu {'left adjust' if self.open else 'closed'}", flush=True)
         self.auto_pending = None
         self._set_to(idx)
         print(f"[auto] set -> {self.set_name} ({why or 'waited'})", flush=True)

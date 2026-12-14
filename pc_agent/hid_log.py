@@ -4,7 +4,7 @@
     python hid_log.py --list     # list the knob's HID collections and exit
 
 Report (firmware modes.h AGENT_*): 63 bytes, Report ID 6.
-    byte0 kind (1 turn, 2 tap) . byte1 delta int8 . byte2 seq (wraps) . byte3 format version . rest 0
+    byte0 kind (1 turn, 2 tap, 3 swipe, 4 vertical swipe, 5 settings reply) . byte1 delta int8 . byte2 seq (wraps) . byte3 format version . rest 0
 Needs `pip install hidapi` (module name `hid`).
 """
 import sys
@@ -57,6 +57,7 @@ def parse(data):
 # body (b4..b28): format 1 . reverse bits (1 vertical, 2 horizontal) . n . kinds[16] . RGB vertical . RGB horizontal.
 # In reply = kind 5: b1 result . b2 seq . b3 1 . body . b29 count . b30 kinds of the firmware [16] . b46 fw text [12] . b62 sum.
 # The knob checks everything and keeps the values (its NVS); it never takes keys or actions, and BT cannot be hidden.
+# Out b0 4 (track text) and 5 (cover piece) are reserved for a possible now-playing source - the knob does not handle them yet.
 EV_SETTINGS = 5
 EV_AUDIO_TOGGLE = 6
 EV_VOLUME_STEP = 7

@@ -8,17 +8,20 @@
 책상 위 USB·블루투스 노브로 씁니다. PC 음량, 마우스 휠 스크롤, 미디어 키, 타이머, 손장난 모드,
 PC 화면의 원형 단축키 메뉴가 있고, 유휴 상태에서는 LCD 백라이트가 자동으로 꺼집니다.
 
+> **한눈에:** 릴리스 바이너리는 USB·블루투스만 씁니다 — Wi-Fi 꺼짐, 클라우드 없음, OTA 없음. Home Assistant 사용자는
+> 선택 기능인 Wi-Fi **HTTP 모드**를 켜고 빌드하면 노브 돌림·탭을 HA webhook 같은 URL 로 보낼 수 있습니다 ([선택: Wi-Fi](#선택-wi-fi-http-모드-지금-곡)).
+
 <img src="docs/cat_face.png" width="240" alt="대기 화면 고양이">
 
 ### 데모
 
 **Scroll** — 노브를 마우스 휠로 (웹툰 보기).
 
-https://github.com/user-attachments/assets/90df2c05-7f40-46dc-93aa-4257633bb31d
+https://github.com/user-attachments/assets/4de1b80b-8c61-4770-8f6b-e713768c6225
 
 **Radial** — PC agent 와 함께, 노브를 돌려 원형 메뉴에서 단축키를 고름 (Excel).
 
-https://github.com/user-attachments/assets/61b5023d-73cf-4036-a18f-816baf54387e
+https://github.com/user-attachments/assets/e5d74abe-3f38-4837-a944-2560f5d6ea93
 
 **쓰기만 하려면** **[INSTALL.ko.md](INSTALL.ko.md)** 를 따라 하세요. [Releases](https://github.com/leeyj/guition-jc3636k718-knob-firmware/releases/latest) 의
 미리 빌드한 파일로 백업·설치·업데이트·되돌리기를 복사·붙여넣기만으로 합니다. Arduino IDE 는 필요 없습니다.
@@ -114,8 +117,8 @@ https://github.com/user-attachments/assets/61b5023d-73cf-4036-a18f-816baf54387e
 - 60초 동안 유효한 입출력이 없으면 고양이 대기화면을 표시하고, 총 300초가 지나면 LCD 백라이트를 끕니다. 첫 터치·회전은 화면만 깨웁니다. 실제 오디오 출력, PC 볼륨/출력 변경, 자동 모드 변경은 활동으로 처리하며 반복 하트비트와 무음 PCM은 제외합니다.
 - 화면 아래: 배터리 기호 (충전 중, 또는 5칸 — 1칸 이하면 빨강). 버전·배터리 전압 (USB 면 `USB`) 은 모드 목록 아래에 있습니다.
   마지막 배터리 사용 시간 (`bat 5h12m`) 은 부팅 로그에 있습니다.
-- **배터리일 때** (PC 가 USB 를 안 잡을 때): 30초 뒤 어둡게, 60초 뒤 고양이 화면, 5분 뒤 백라이트 끄기 및 깊은 잠. 타이머 실행/알림 및 페어링 중에는 화면을 유지합니다.
-- 칸 크기·가속·진동 효과·색·시간 같은 숫자는 전부 `knob/modes.h` 에 있습니다.
+- **배터리일 때** (PC가 USB를 안 잡을 때): 30초 후 밝기 감소, 60초 후 고양이 화면, 5분 후 백라이트 꺼짐 및 깊은 잠. 노브나 터치로 깨울 수 있습니다. 타이머 실행·알림 및 페어링 중에는 화면을 유지합니다.
+- 칸 크기·가속·진동 효과·색·시간 값은 \`knob/modes.h\`, 노브 디바운스·백라이트·USB 전압 기준은 \`knob/knob.ino\` 상단에 있습니다.
 
 ### 블루투스 (BLE HID)
 
@@ -160,29 +163,27 @@ PC 가 바꿀 수 *있는* 것 (1.3.0): 정해진 꼴의 설정 보고서 하나
 다이얼이 칸마다 검사하고, 틀린 게 있으면 아무것도 바꾸지 않습니다. 연결된 PC 의 어떤 프로그램이든 보낼 수 있지만
 (관리자 권한 필요 없음) 키·동작은 바꿀 수 없고 BT 는 숨길 수 없습니다.
 
-### 선택: Wi-Fi + HTTP 모드 (예: Home Assistant)
+### 선택: Wi-Fi (HTTP 모드, 지금 곡)
 
-기본은 꺼져 있습니다. 켜려면:
+기본은 꺼져 있습니다. 선택 기능 두 가지가 있고, 둘 다 **나가는 연결만** 합니다 (다이얼에서 듣는 포트 없음, OTA 없음):
 
-1. `knob/secrets.example.h` 를 `knob/secrets.h` 로 복사하고 Wi-Fi 와 `HTTP_URL` 을 채웁니다. **`secrets.h` 는 git 이 무시합니다 — 절대 커밋하지 마세요.**
-2. `knob/knob.ino` 에서 `#define KNOB_WIFI 1` 로 바꾸고 빌드합니다.
+- **HTTP 모드** (예: Home Assistant): 목록 끝에 **HTTP** 모드가 생깁니다. 돌리면 `POST HTTP_URL` 로
+  `{"event":"turn","delta":-3}`, 탭하면 `{"event":"tap"}` 을 보내고, 응답의 `"value": 42` 를 화면에 띄웁니다.
+- **지금 곡**: 곡이 나오는 동안 대기 화면이 고양이 대신 앨범 커버·곡명·가수가 됩니다 (마지막으로 만진 뒤 4초).
+  터치는 화면만 내리고, 돌리면 내리면서 바로 동작합니다. 다이얼은 음악 서비스를 모릅니다:
+  Wi-Fi 문서의 형식을 말하는 **작은 서버를 직접 돌려야** 합니다 (예시 서버는 없음).
 
-목록 끝에 **HTTP** 모드가 생깁니다. 돌리면 `POST HTTP_URL` 로 `{"event":"turn","delta":-3}`, 탭하면 `{"event":"tap"}` 을 보냅니다
-(요청 중에 돌린 칸은 합쳐서 다음에 보냄). 응답이 `"value": 42` 가 들어 있는 JSON 이면 그 숫자를 화면에 띄웁니다 — 예: 지금 조명 밝기.
-Home Assistant [웹훅 트리거](https://www.home-assistant.io/docs/automation/trigger/#webhook-trigger)와 같이 쓸 수 있습니다.
+켜려면:
 
-여전히 나가는 연결만 합니다. 기기에서 듣는 포트는 없고, 응답이 USB 입력이 되지 않습니다.
-배터리일 때 20초 동안 Wi-Fi 에 못 붙으면 끄고, PC 가 다시 잡히면 다시 시도합니다.
+1. `knob/secrets.example.h` 를 `knob/secrets.h` 로 복사하고 Wi-Fi 와 `HTTP_URL` (HTTP 모드), `NP_BASE_URL` (지금 곡) 중 쓸 것을 채웁니다.
+   **`secrets.h` 는 git 이 무시합니다 — 절대 커밋하지 마세요.**
+2. `knob/knob.ino` 에서 `#define KNOB_WIFI 1` (지금 곡은 `#define KNOB_NOW_PLAYING 1` 도) 로 바꾸고 빌드합니다.
 
-시험한 것과 직접 하셔야 할 것:
+**설정, 통신 형식, 시간 값, 보안 주의, 문제 찾기: [docs/wifi.ko.md](docs/wifi.ko.md).** 짧게: 받은 것은 화면만 바꾸고
+USB·블루투스 입력이 되지 않습니다. 집 망 안에서 `http://` 와 IP 주소로 쓰세요. Wi-Fi 비밀번호·URL·키는 바이너리 안에
+들어갑니다 — 내 `secrets.h` 로 빌드한 바이너리를 남에게 주지 마세요.
 
-- **시험한 범위:** 집 안 네트워크의 `http://` 주소 (제 서버에 IP 로; Home Assistant 자체로는 아직 안 해 봄). 주소는 IP 로 적으세요 —
-  다이얼에 mDNS 가 없어 `homeassistant.local` 같은 이름은 안 풀릴 수 있습니다.
-- **클라우드·`https://` 주소** (예: 클라우드 API 만 있는 허브): 펌웨어에 CA 인증서를 넣지 않아 인증서 검증이
-  설정되어 있지 않습니다. `https://` 서비스를 부르려면 인증서 검증을 직접 넣으세요.
-- **Wi-Fi 비밀번호, `HTTP_URL`, 인증 헤더는 빌드한 바이너리 안에 들어갑니다** (다이얼 플래시에도 있어 USB 로 읽힘).
-  내 `secrets.h` 로 빌드한 바이너리를 남에게 주지 마세요. URL 속 웹훅 ID·토큰도 비밀값입니다 —
-  다이얼을 잃어버리면 Wi-Fi 비밀번호를 바꾸고 웹훅·토큰을 폐기하세요.
+나중을 위해 예약 (아직 처리 안 함): 벤더 HID 출력 보고서 byte0 **4** (곡 글자) 와 **5** (커버 조각) — 지금 곡의 PC agent 출처용.
 
 ### 시리얼 명령
 
@@ -221,7 +222,7 @@ Home Assistant [웹훅 트리거](https://www.home-assistant.io/docs/automation/
 1. IDE 에서 `knob/knob.ino` 를 열고 보드 **ESP32S3 Dev Module**, 설정은:
    USB CDC On Boot = **Enabled**, USB Mode = **USB-OTG (TinyUSB)**, Flash Size = **16MB**,
    Partition Scheme = **Custom**, PSRAM = **OPI PSRAM**. (USB Mode 가 Hardware CDC 면 빌드가 오류로 멈춥니다.)
-2. *스케치 → 컴파일된 바이너리 내보내기*, 또는 arduino-cli:
+2. **아래 USB 오디오 패치 적용 스크립트로 빌드하세요.** Arduino IDE 기본 바이너리 내보내기는 IAD 패치가 누락되어 Windows에서 Code 10 오류가 발생할 수 있습니다:
 
 ```
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-knob.ps1
@@ -290,10 +291,26 @@ powershell -File tools\flash.ps1 -Mac aa:bb:cc:dd:ee:ff
 `knob/face_cat.c` (360×360 RGB565) 를 만듭니다. 눈은 깜빡여야 해서 펌웨어가 직접 그립니다 (`knob.ino` 의 `cat_eye`).
 자기 고양이로 바꿔 보세요.
 
+## 고치려는 분께
+
+펌웨어를 고치려면 (직접이든 AI 도구로든) 여기부터 보세요:
+
+- [docs/code-map.md](docs/code-map.md) (영어) — `knob.ino` 지도, 지킬 안전 규칙, NVS 키, 벤더 HID 규격,
+  모드 추가 체크리스트 전체, 이미 밟은 함정
+- [docs/hardware.ko.md](docs/hardware.ko.md) — 안 쓰는 부품(오디오·마이크·microSD)까지 전체 핀, 메모리 예산
+- [docs/release-build.md](docs/release-build.md) (영어) — 나눌 .bin 에 내 사용자 이름·Wi-Fi 비밀번호가 안 들어가게 빌드하기
+
 ## 바뀐 것
 
 자세한 이력과 업데이트 주의: [CHANGELOG.md](CHANGELOG.md) (영어 + 한국어 요약).
 
+- **PC agent 0.7.0** (2026-12-05, 펌웨어 그대로) — 다른 앱으로 가면 **다이얼로 연 메뉴가 닫힘** (Windows 팝업 메뉴처럼),
+  크롬 탭 전환을 놓치던 것 고침, 고른 칸 = 밝힌 부채꼴 + 두꺼운 호, **색은 고를 수 있음** (`sel_arc_color`·`sel_fill_color`),
+  `build_exe.bat` 이 다시 빌드할 때 `config.json` 을 지우던 것 고침.
+- **1.4.1** — **묶기 고침**: 계속 다시 붙는 다른 묶인 컴퓨터가 페어링 창 동안 다이얼을 붙잡아 새 기기 목록에 안 뜨던
+  것을 고침. 이제 다른 기기는 매번 끊깁니다. app.bin 으로 업데이트, 다시 묶기 필요 없음.
+- **1.4.0** — **곡 표시 (선택)**: 켜고 빌드하면 대기 화면에 직접 만든 서버에서 Wi-Fi 로 받은 앨범 커버·제목·가수가
+  나옵니다 ([docs/wifi.ko.md](docs/wifi.ko.md)). Release bin 은 꺼져 있어 1.3.2 와 똑같이 동작합니다. app.bin 으로 업데이트, 다시 묶기 필요 없음.
 - **1.3.2** — **한 칸 = 한 칸**: 한 칸을 다 못 넘기고 반발로 돌아오면 스위치가 두 번 닫혀 두 칸 가던 것 (쇼츠 두 개
   넘어감, 엑셀에서 튕김) — 그 두 번째 펄스를 버립니다. app.bin 으로 업데이트, 다시 묶기 필요 없음.
 - **1.3.0 + PC agent 0.6.0** — **내 모드 목록과 Scroll 방향**: 모드 순서 바꾸기·숨기기, Scroll 뒤집기 (세로·가로 따로),
@@ -325,6 +342,11 @@ powershell -File tools\flash.ps1 -Mac aa:bb:cc:dd:ee:ff
   NVS 에 모드 종류를 저장 (1.1.0 설정 그대로 이어짐).
 - **1.1.0** — 선택 Wi-Fi + HTTP 모드.
 - **1.0.0** — 첫 공개.
+
+## 만든 이야기 (블로그)
+
+핀 찾기, USB 보안, 손맛, PC agent 등 이 펌웨어를 만든 과정은 블로그 연재로 적고 있습니다:
+[blog.carls-dev.org](https://blog.carls-dev.org/#knob)
 
 ## 라이선스
 

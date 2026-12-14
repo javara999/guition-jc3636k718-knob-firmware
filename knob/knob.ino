@@ -20,20 +20,24 @@
  *   - Bottom LED ring (12x WS2812): dim mode colour, brighter while turning
  *   - Haptics: DRV2605L in LRA mode, a tick when a finger lands, per-mode effects and "end stop" bumps
  *   - Idle face: a cat that blinks and looks around (face_cat.c + eyes drawn in code)
+ *   - Optional now playing (KNOB_NOW_PLAYING 1, off by default): while a track plays, the idle screen is the
+ *     album cover + title + artist instead of the cat. Source = your own server over Wi-Fi (docs/wifi.md)
  *   - Battery: 5-step symbol at the bottom, version + voltage under the mode list. When the PC is not holding
- *     the USB link -> dim after 30 s, deep sleep after 3 min, knob or touch wakes it. Logs how long the last
+ *     the USB link -> dim after 30 s, idle cat after 60 s, deep sleep after 5 min, knob or touch wakes it. Logs how long the last
  *     battery run lasted ("bat 5h12m", boot log) and a discharge curve (serial 'v')
  *   - RAM log: every log line is also kept in PSRAM (1 MB) - send 'l' over serial to dump it (see README)
  *
  * Pins: verified on real hardware - see README "Pins". Check your board first.
  *
- * Optional Wi-Fi (KNOB_WIFI 1, off by default): adds an "HTTP" mode - turn / tap send an HTTP POST to the URL
- *   in secrets.h (copy secrets.example.h), e.g. a Home Assistant webhook. Outgoing connections only.
+ * Optional Wi-Fi (KNOB_WIFI 1, off by default; settings in secrets.h - copy secrets.example.h). Outgoing connections only:
+ *   - HTTP_URL set: an "HTTP" mode - turn / tap send an HTTP POST to it, e.g. a Home Assistant webhook
+ *   - NP_BASE_URL set (with KNOB_NOW_PLAYING 1): now-playing events + covers from that server
  *
  * Safety choices (keep them if you fork):
  *   - No OTA, no listening ports. Firmware is flashed over USB only.
  *     Wi-Fi is compiled in only with KNOB_WIFI 1, and then only makes outgoing requests
- *   - Data from the network or the PC never produces input (the HTTP task only updates on-screen values;
+ *   - Data from the network or the PC never produces input (the HTTP task only updates on-screen values,
+ *     the now-playing source only the cover screen;
  *     vendor HID output reports mark "agent alive", and the fixed-format settings report (1.3.0) can change
  *     only the mode order / hidden modes / Scroll direction / Scroll colours - checked, never keys or actions,
  *     and BT cannot be hidden)
@@ -45,8 +49,26 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.3.2a17"
-#define KNOB_WIFI 0             // 1 = Wi-Fi + HTTP mode (needs secrets.h)
+#define FW_VERSION "1.4.2a1"
+#define KNOB_WIFI 0             // 1 = Wi-Fi (needs secrets.h): HTTP mode if HTTP_URL is set, now-playing source if NP_BASE_URL is set
+#define KNOB_NOW_PLAYING 0      // 1 = now-playing screen (album cover + title, Korean font). Source: KNOB_WIFI 1 + NP_BASE_URL
+
+#if KNOB_WIFI
+#include "secrets.h"            // WIFI_SSID, WIFI_PASSWORD; HTTP_URL (+ HTTP_AUTH_*); NP_BASE_URL (+ NP_KEY_HEADER / NP_KEY)
+#endif
+#if KNOB_WIFI && defined(HTTP_URL)
+#define KNOB_HTTP 1             // "HTTP" mode
+#else
+#define KNOB_HTTP 0
+#endif
+#if KNOB_WIFI && KNOB_NOW_PLAYING && defined(NP_BASE_URL)
+#define KNOB_NP_WIFI 1          // now-playing source: your server over Wi-Fi
+#else
+#define KNOB_NP_WIFI 0
+#endif
+#if KNOB_WIFI && !KNOB_HTTP && !KNOB_NP_WIFI
+#error "KNOB_WIFI 1 but nothing uses Wi-Fi: set HTTP_URL, or NP_BASE_URL with KNOB_NOW_PLAYING 1, in secrets.h"
+#endif
 
 #include <lvgl.h>
 #include <Wire.h>
@@ -85,7 +107,6 @@
 #if KNOB_WIFI
 #include <WiFi.h>
 #include <HTTPClient.h>
-#include "secrets.h"            // WIFI_SSID, WIFI_PASSWORD, HTTP_URL (+ optional HTTP_AUTH_HEADER / HTTP_AUTH_VALUE)
 #endif
 
 // ---------- RAM log: every log line also goes to a PSRAM ring with boot-relative ms -> serial 'l' dumps it ----------
@@ -315,6 +336,31 @@ static void lcd_activity() { lcd_activity_at = millis(); }
 static volatile bool face_wake_req = false;
 static uint32_t last_knob_t = 0;               // last detent (TAP_AFTER_KNOB_MS)
 
+#if KNOB_NOW_PLAYING
+// ---------- Now playing: model (docs/wifi.md) ----------
+// A source (Wi-Fi now; a PC agent over HID could be another) calls np_* from its own task and never touches
+// LVGL, HID or NVS. Call begin / write / end of one cover from one task. The screen (cover_*) reads the model
+// in loop() only. Text = UTF-8 as sent, cut at a character boundary. Cover = COVER_PX x COVER_PX RGB565
+// little-endian, exactly COVER_BYTES; the knob masks it to a circle itself
+#define COVER_BYTES (COVER_PX * COVER_PX * 2)
+#define NP_ID_LEN 20                           // cover id: 19 bytes max
+static portMUX_TYPE np_mux = portMUX_INITIALIZER_UNLOCKED;
+static char np_title[100], np_artist[72], np_where[16], np_cover[NP_ID_LEN];   // np_mux
+static volatile uint32_t np_seq = 0;           // +1 per np_track
+static char np_want[NP_ID_LEN] = "";           // cover the screen still needs, for sources that fetch (np_mux; "" = none)
+static uint8_t *np_buf[2] = {NULL, NULL};      // PSRAM: one on screen, one being received
+static int np_shown = -1;                      // buffer on screen (-1 = placeholder) - a source never writes it (np_mux)
+static int np_rx = -1;                         // buffer being received (np_mux)
+static char np_rx_id[NP_ID_LEN];
+static uint32_t np_rx_got = 0;                 // bytes received (pieces may come in any order)
+static int np_ready = -1;                      // fully received, waiting for the screen (np_mux)
+static char np_ready_id[NP_ID_LEN];
+static bool cover_on = false;                  // cover screen up (loop only)
+static volatile bool cover_wake_req = false;   // touch on the cover -> loop takes it down
+#else
+static const bool cover_on = false;            // no now-playing screen: the hooks compile away
+#endif
+
 // A tap during / right after turning is dropped (volume / scroll / media taps only)
 static bool tap_during_knob(const char *what) {
   if (last_knob_t == 0 || millis() - last_knob_t >= TAP_AFTER_KNOB_MS) return false;
@@ -476,17 +522,20 @@ static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data) {
   uint16_t x, y;
   if (tp_read(&x, &y)) {
     if (lcd_off || mode_sliding || mode_swipe_req) {
-      // Wake/transition only. Consume the whole gesture until release.
+      // The waking/transition gesture must not reach the active mode.
       touch_swallow = true;
       last_input = millis();
       data->state = LV_INDEV_STATE_RELEASED;
       return;
     }
-    if (face_on || touch_swallow) {
+    if (face_on || cover_on || touch_swallow) {
       last_input = millis();
-      if (!touch_swallow && face_on) { sw_track = true; sw_x0 = x; sw_y0 = y; }
+      if (!touch_swallow && (face_on || cover_on)) { sw_track = true; sw_x0 = x; sw_y0 = y; }
       if (sw_track) { sw_x1 = x; sw_y1 = y; }
       if (face_on) face_wake_req = true;
+#if KNOB_NOW_PLAYING
+      if (cover_on) cover_wake_req = true;
+#endif
       touch_swallow = true;
       data->state = LV_INDEV_STATE_RELEASED;
       return;
@@ -663,16 +712,35 @@ static const char *bt_addr_str(const ble_addr_t &a) {      // for logs (called f
   return o;
 }
 
-static void bt_drop(const char *why) {           // drop the current link (not twice for the same link)
+// A link we decided to drop: bt_loop asks again every BT_DROP_RETRY_MS until it is gone (1.4.1 - a terminate
+// right after an early encryption was sometimes not acted on, and that host then held the only link)
+static volatile bool bt_drop_want = false;
+#define BT_DROP_RETRY_MS 500
+static void bt_drop(const char *why) {           // drop the current link (asks again at most every BT_DROP_RETRY_MS)
+  // "Same link" = same handle AND same connect time: NimBLE reuses handle numbers, so a host that reconnects
+  // within 3 s gets the same handle - matching the handle alone skipped the drop of that new link (1.4.1)
   static uint16_t sent = BT_NONE;
-  static uint32_t sent_t = 0;
+  static uint32_t sent_t = 0, sent_conn_t = 0;
   uint16_t c = bt_conn;
   if (c == BT_NONE) return;
   bt_ready = false;
-  if (c == sent && millis() - sent_t < 3000) return;
-  sent = c; sent_t = millis();
-  ble_gap_terminate(c, BLE_ERR_REM_USER_CONN_TERM);
-  DLog.printf("[bt] drop %u (%s)\n", (unsigned)c, why);
+  bt_drop_want = true;
+  bool again = c == sent && bt_conn_t == sent_conn_t;
+  if (again && millis() - sent_t < BT_DROP_RETRY_MS) return;
+  sent = c; sent_t = millis(); sent_conn_t = bt_conn_t;
+  int rc = ble_gap_terminate(c, BLE_ERR_REM_USER_CONN_TERM);
+  if (again) DLog.printf("[bt] drop %u again (%s) rc %d\n", (unsigned)c, why, rc);
+  else if (rc) DLog.printf("[bt] drop %u (%s) - terminate rc %d, will retry\n", (unsigned)c, why, rc);
+  else       DLog.printf("[bt] drop %u (%s)\n", (unsigned)c, why);
+}
+
+// A new link is about to take bt_conn while the tracked one is still being dropped (two hosts reconnecting at
+// once - NimBLE accepts more than one link). End the old one now, or it lives on untracked (1.4.1)
+static void bt_drop_replaced(uint16_t h) {
+  uint16_t old = bt_conn;
+  if (old == BT_NONE || old == h || !bt_drop_want) return;
+  int rc = ble_gap_terminate(old, BLE_ERR_REM_USER_CONN_TERM);
+  DLog.printf("[bt] drop %u (replaced by %u) rc %d\n", (unsigned)old, (unsigned)h, rc);
 }
 
 class BtServerCb : public BLEServerCallbacks {
@@ -680,18 +748,20 @@ class BtServerCb : public BLEServerCallbacks {
     // On a bonded reconnect the encryption event often arrives first and already took this handle -
     // then keep its ready/pin state
     bool early = bt_conn == d->conn_handle;
+    if (!early) bt_drop_replaced(d->conn_handle);
     bt_conn = d->conn_handle;
     if (!early) {
       bt_conn_t = millis();
       bt_ready = false;
       bt_pin_ok = false;
+      bt_drop_want = false;                      // a new link starts clean
     }
     bt_adv = false;                              // advertising stops by itself once connected
     bt_seq = bt_seq + 1;
     DLog.printf("[bt] connect %u from %s\n", (unsigned)d->conn_handle, bt_addr_str(d->peer_ota_addr));
   }
   void onDisconnect(BLEServer *, ble_gap_conn_desc *d) override {
-    if (d->conn_handle == bt_conn) { bt_conn = BT_NONE; bt_ready = false; }
+    if (d->conn_handle == bt_conn) { bt_conn = BT_NONE; bt_ready = false; bt_drop_want = false; }
     bt_pin_ok = false;                           // on reconnect the encryption event can arrive before onConnect
     bt_adv = false;
     bt_seq = bt_seq + 1;
@@ -733,6 +803,7 @@ class BtSecCb : public BLESecurityCallbacks {
         bt_conn = d->conn_handle;
         bt_conn_t = millis();
         bt_ready = false;
+        bt_drop_want = false;                    // a new link starts clean
         bt_adv = false;
         DLog.printf("[bt] early encryption on %u - handle taken\n", (unsigned)d->conn_handle);
       }
@@ -908,6 +979,13 @@ static int bt_gap_event(struct ble_gap_event *ev, void *) {
     else if (h == bt_h_agent) bt_sub_agent = v;
     DLog.printf("[bt] subscribe handle %u = %u (%s)\n", (unsigned)h, (unsigned)v,
                 h == bt_h_cc ? "consumer" : h == bt_h_wheel ? "wheel" : h == bt_h_agent ? "agent" : h == bt_h_bat ? "battery" : "other");
+  } else if (ev->type == BLE_GAP_EVENT_DISCONNECT) {
+    // The library's onDisconnect is not called for a link it never saw in onConnect (encryption came first and
+    // bt_drop ended it) -> bt_conn stayed set, the next link on the same handle looked like that old one and was
+    // never dropped (1.4.1). NimBLE reports every disconnect here
+    uint16_t h = ev->disconnect.conn.conn_handle;
+    if (h == bt_conn) { bt_conn = BT_NONE; bt_ready = false; bt_pin_ok = false; bt_adv = false; bt_drop_want = false; bt_seq = bt_seq + 1; }
+    DLog.printf("[bt] link down %u (reason 0x%x)\n", (unsigned)h, (unsigned)ev->disconnect.reason);
   } else if (ev->type == BLE_GAP_EVENT_MTU) {   // the 63-byte Radial In needs MTU >= 66 to go in one notification
     DLog.printf("[bt] mtu %u (conn %u)%s\n", (unsigned)ev->mtu.value, (unsigned)ev->mtu.conn_handle,
                 ev->mtu.value < AGENT_REPORT_SIZE + 3 ? " - too small for Radial report" : "");
@@ -1177,10 +1255,10 @@ static bool agent_send(uint8_t ev, int8_t delta) {
   return ok;
 }
 
-// ---------- HTTP mode (KNOB_WIFI) ----------
+// ---------- HTTP mode (KNOB_WIFI + HTTP_URL) ----------
 // Rule: data from the network never creates USB input. This task only touches http_* values, never HID.
 // Detents pile up in http_pending; the task sends one request at a time (detents turned meanwhile go in the next)
-#if KNOB_WIFI
+#if KNOB_HTTP
 static portMUX_TYPE http_mux = portMUX_INITIALIZER_UNLOCKED;
 static int32_t http_pending = 0;
 static bool http_tap_req = false;
@@ -1226,6 +1304,213 @@ static void http_task(void *) {
       http_seq = http_seq + 1;
     }
     vTaskDelay(pdMS_TO_TICKS(20));
+  }
+}
+#endif
+
+#if KNOB_NOW_PLAYING
+static void utf8_copy(char *dst, const char *src, size_t size) {   // strlcpy that never cuts a character in half
+  size_t n = strlen(src);
+  if (n >= size) {
+    n = size - 1;
+    while (n > 0 && ((uint8_t)src[n] & 0xC0) == 0x80) n--;   // src[n] continues a character = the cut is inside it
+  }
+  memcpy(dst, src, n);
+  dst[n] = 0;
+}
+
+// np_* = the source API. [[maybe_unused]]: a build with the screen but no source compiled in (KNOB_NP_WIFI 0) has no caller
+// "" title = nothing playing (same as np_clear). where = shown after the artist (e.g. "Kitchen", "PC")
+[[maybe_unused]] static void np_track(const char *title, const char *artist, const char *where, const char *cover_id) {
+  portENTER_CRITICAL(&np_mux);
+  utf8_copy(np_title, title, sizeof np_title);
+  utf8_copy(np_artist, artist, sizeof np_artist);
+  utf8_copy(np_where, where, sizeof np_where);
+  utf8_copy(np_cover, cover_id, sizeof np_cover);
+  np_seq = np_seq + 1;
+  portEXIT_CRITICAL(&np_mux);
+  DLog.printf("[np] track '%s' / '%s' @%s cover %s\n", title, artist, where, cover_id[0] ? cover_id : "-");
+}
+
+[[maybe_unused]] static void np_clear() { np_track("", "", "", ""); }
+
+// For sources that fetch covers: the id the screen still needs (false = none, or it is already waiting)
+[[maybe_unused]] static bool np_cover_wanted(char *out) {
+  portENTER_CRITICAL(&np_mux);
+  strlcpy(out, np_want, NP_ID_LEN);
+  bool w = out[0] && !(np_ready >= 0 && !strcmp(np_ready_id, out));
+  portEXIT_CRITICAL(&np_mux);
+  return w;
+}
+
+[[maybe_unused]] static bool np_cover_begin(const char *id) {   // false = no PSRAM buffers
+  if (!np_buf[0]) return false;
+  portENTER_CRITICAL(&np_mux);
+  np_rx = np_shown == 0 ? 1 : 0;               // never the buffer on screen
+  if (np_ready == np_rx) np_ready = -1;        // an older finished cover the screen has not taken
+  utf8_copy(np_rx_id, id, sizeof np_rx_id);
+  np_rx_got = 0;
+  portEXIT_CRITICAL(&np_mux);
+  return true;
+}
+
+[[maybe_unused]] static void np_cover_write(uint32_t offset, const uint8_t *data, size_t len) {   // pieces in any order
+  portENTER_CRITICAL(&np_mux);
+  int b = np_rx;
+  portEXIT_CRITICAL(&np_mux);
+  if (b < 0 || offset > COVER_BYTES || len > COVER_BYTES - offset) return;
+  memcpy(np_buf[b] + offset, data, len);
+  portENTER_CRITICAL(&np_mux);
+  if (np_rx == b) np_rx_got += len;
+  portEXIT_CRITICAL(&np_mux);
+}
+
+// Outside the circle -> black, with a soft 1 px edge (a server may have done it already: same result)
+static void np_mask_circle(uint8_t *p) {
+  const float c = (COVER_PX - 1) / 2.0f, r = COVER_PX / 2.0f, in2 = (r - 0.5f) * (r - 0.5f);
+  for (int y = 0; y < COVER_PX; y++) {
+    for (int x = 0; x < COVER_PX; x++) {
+      float d2 = (x - c) * (x - c) + (y - c) * (y - c);
+      if (d2 <= in2) continue;
+      float a = r - sqrtf(d2) + 0.5f;           // pixel coverage
+      uint8_t *q = p + 2 * (y * COVER_PX + x);
+      uint16_t v = 0;
+      if (a > 0) {
+        uint16_t o = q[0] | (q[1] << 8);
+        v = ((int)((o >> 11) * a) << 11) | ((int)(((o >> 5) & 63) * a) << 5) | (int)((o & 31) * a);
+      }
+      q[0] = v & 0xFF;
+      q[1] = v >> 8;
+    }
+  }
+}
+
+// ok = the source got it all. Shown only if every byte arrived for the same id
+[[maybe_unused]] static void np_cover_end(const char *id, bool ok) {
+  char t[NP_ID_LEN];
+  utf8_copy(t, id, sizeof t);
+  portENTER_CRITICAL(&np_mux);
+  int b = np_rx;
+  bool done = ok && b >= 0 && !strcmp(t, np_rx_id) && np_rx_got == COVER_BYTES;
+  np_rx = -1;
+  portEXIT_CRITICAL(&np_mux);
+  if (!done) { DLog.printf("[np] cover %s failed\n", t); return; }
+  np_mask_circle(np_buf[b]);                   // buffer b is neither on screen nor ready yet: ours alone
+  portENTER_CRITICAL(&np_mux);
+  strlcpy(np_ready_id, t, sizeof np_ready_id);
+  np_ready = b;
+  portEXIT_CRITICAL(&np_mux);
+}
+#endif
+
+#if KNOB_NP_WIFI
+// ---------- Now playing source: your server over Wi-Fi (docs/wifi.md) ----------
+// The knob connects out, nothing listens: GET {NP_BASE_URL}/events = a server-sent event stream kept open,
+// GET {NP_BASE_URL}/cover/<id> for each new cover. Unknown ops are ignored. What arrives only changes the
+// cover screen (np_*), never USB / Bluetooth input
+static_assert(NP_BASE_URL[0] == 'h' && NP_BASE_URL[1] == 't' && NP_BASE_URL[2] == 't' && NP_BASE_URL[3] == 'p' &&
+              NP_BASE_URL[4] == ':', "NP_BASE_URL must start with http://");
+
+static String np_json_str(const String &j, const char *key) {   // "key": "value" - \" \\ unescaped, \uXXXX dropped
+  int i = j.indexOf(String("\"") + key + "\"");
+  if (i < 0) return "";
+  i = j.indexOf('"', j.indexOf(':', i) + 1);
+  if (i < 0) return "";
+  String out;
+  for (int k = i + 1; k < (int)j.length(); k++) {
+    char ch = j[k];
+    if (ch == '"') return out;
+    if (ch == '\\' && k + 1 < (int)j.length()) {
+      char n = j[++k];
+      if (n == 'u') { k += 4; continue; }
+      out += n == 'n' || n == 't' || n == 'r' ? ' ' : n;
+      continue;
+    }
+    out += ch;
+  }
+  return "";
+}
+
+static void np_add_key(HTTPClient &http) {
+#ifdef NP_KEY_HEADER
+  http.addHeader(NP_KEY_HEADER, NP_KEY);
+#endif
+}
+
+static bool np_fetch_cover(const char *id) {
+  HTTPClient http;
+  http.setTimeout(4000);
+  http.setConnectTimeout(1500);
+  if (!http.begin(String(NP_BASE_URL) + "/cover/" + id)) return false;
+  np_add_key(http);
+  int code = http.GET();
+  int size = code == 200 ? http.getSize() : -1;
+  uint32_t got = 0;
+  static uint8_t *chunk = (uint8_t *)heap_caps_malloc(1024, MALLOC_CAP_SPIRAM);   // this task only (internal RAM is tight)
+  if (size == COVER_BYTES && chunk && np_cover_begin(id)) {
+    WiFiClient *s = http.getStreamPtr();
+    for (uint32_t t0 = millis(); got < COVER_BYTES && millis() - t0 < 6000; ) {
+      size_t want = COVER_BYTES - got < 1024 ? COVER_BYTES - got : 1024;
+      int n = s->read(chunk, want);
+      if (n > 0) { np_cover_write(got, chunk, n); got += n; }
+      else vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    np_cover_end(id, got == COVER_BYTES);
+  }
+  http.end();
+  DLog.printf("[np] cover %s -> %d, %d bytes (got %u)\n", id, code, size, (unsigned)got);
+  return got == COVER_BYTES;
+}
+
+static void np_wifi_task(void *) {
+  char failed[NP_ID_LEN] = "";
+  uint32_t failed_t = 0;
+  for (;;) {
+    if (WiFi.status() != WL_CONNECTED) { vTaskDelay(pdMS_TO_TICKS(2000)); continue; }
+    HTTPClient http;
+    http.useHTTP10(true);                      // no chunked encoding: read the stream as it comes
+    http.setConnectTimeout(3000);
+    http.setTimeout(5000);
+    int status = -1;
+    bool got_track = false;
+    if (http.begin(String(NP_BASE_URL) + "/events")) {
+      np_add_key(http);
+      http.addHeader("Accept", "text/event-stream");
+      status = http.GET();
+    }
+    DLog.printf("[np] events -> %d\n", status);
+    if (status == 200) {
+      WiFiClient *c = http.getStreamPtr();
+      uint32_t last = millis();
+      String line;
+      while (c->connected() && millis() - last < NP_QUIET_MS) {   // the server pings: silence = dead link
+        while (c->available()) {
+          char ch = c->read();
+          last = millis();
+          if (ch == '\r') continue;
+          if (ch != '\n') { if (line.length() < 700) line += ch; continue; }   // 3 bytes per Korean character
+          if (line.startsWith("data:")) {      // lines starting with ':' (comments, pings) are ignored
+            String j = line.substring(line[5] == ' ' ? 6 : 5);
+            if (np_json_str(j, "op") == "track") {
+              String t = np_json_str(j, "title");
+              np_track(t.c_str(), np_json_str(j, "artist").c_str(), np_json_str(j, "where").c_str(), np_json_str(j, "cover").c_str());
+              got_track = t.length() > 0;
+            }
+          }
+          line = "";
+        }
+        // a cover the screen needs: fetched between events (the stream waits in the socket meanwhile)
+        char want[NP_ID_LEN];
+        if (np_cover_wanted(want) && !(!strcmp(want, failed) && millis() - failed_t < COVER_RETRY_MS)) {
+          if (!np_fetch_cover(want)) { strlcpy(failed, want, sizeof failed); failed_t = millis(); }
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+      }
+    }
+    http.end();
+    DLog.printf("[np] events closed (%d)\n", status);
+    if (got_track) np_clear();                 // what played while we were away is unknown; the server sends it on reconnect
+    vTaskDelay(pdMS_TO_TICKS(status == 200 ? 5000 : status < 0 ? 10000 : 60000));   // refused (bad key...) = slowly
   }
 }
 #endif
@@ -1522,7 +1807,7 @@ static void apply_mode() {
   const char *axis = scroll_h ? LV_SYMBOL_LEFT LV_SYMBOL_RIGHT : LV_SYMBOL_UP LV_SYMBOL_DOWN;
   bool live;                                  // white = will be sent, grey = cannot send
   if (net) {
-#if KNOB_WIFI
+#if KNOB_HTTP
     bool wifi = WiFi.status() == WL_CONNECTED;
     int code = http_code, v = http_value;
     live = wifi && code >= 0 && !(code > 0 && (code < 200 || code >= 300));
@@ -1772,6 +2057,11 @@ static void long_cb(lv_event_t *e) { if (!mode_sliding && !mode_swipe_req) menu_
 
 // ---------- BT mode: browse / connect / pair / forget slots, confirm screen ----------
 static void face_show(bool on);
+#if KNOB_NOW_PLAYING
+static void cover_show(bool on);
+#else
+static inline void cover_show(bool) {}
+#endif
 // Confirm screen = top layer (above the face). Tap = yes, knob = no / cancel
 static lv_obj_t *bt_ov = NULL;
 static int bt_ov_kind = 0;                       // 1 numeric comparison, 2 forget
@@ -1933,6 +2223,7 @@ static void bt_loop() {
   if (bt_pin_st == 1 && bt_ov_kind != 1) {
     if (menu) menu_close(false);
     face_show(false);
+    cover_show(false);
     bt_ov_open(1, bt_pair_slot);
     haptic_pulses(2);
     last_input = now;
@@ -1951,6 +2242,8 @@ static void bt_loop() {
   // connected but not encrypted / not the selected host -> drop (not while pairing)
   if (bt_conn != BT_NONE && !bt_ready && bt_pin_st == 0 && bt_pair_slot < 0 && now - bt_conn_t > BT_ENC_TIMEOUT_MS)
     bt_drop("no encryption / not selected");
+  // a link we already decided to drop is still there -> ask again (bt_drop paces itself)
+  if (bt_drop_want && bt_conn != BT_NONE) bt_drop("retry");
   // USB came up -> drop BLE (right after pairing, give Windows a moment to finish setup)
   if (usb_ok_now && bt_pair_slot < 0 && bt_conn != BT_NONE && bt_ready && (int32_t)(bt_keep_until - now) <= 0)
     bt_drop("USB mounted");
@@ -2008,6 +2301,7 @@ static void timer_loop() {                   // detect end, auto stop after TIME
 // Scroll = scroll | media. Fixed direction: finger left = second page, right = first page.
 // Already there = stay + short tick. Radial = swipe event for the agent. Other modes: nothing
 static void page_switch(bool second) {
+  cover_show(false);
   ModeKind k = MODES[cur_mode].kind;
   if (k == MODE_AGENT && !menu && !bt_ov) {     // Radial: swipe = "next / previous set" event (the knob does not know the sets)
     bool ok = agent_send(AGENT_EV_SWIPE, second ? 1 : -1);
@@ -2377,7 +2671,7 @@ static void tap_cb(lv_event_t *e) {
     bool ok = hid_send(CONSUMER_CONTROL_PLAY_PAUSE);
     DLog.printf("[hid] play/pause %s\n", ok ? "sent" : "no usb/bt");
   } else if (kind == MODE_HTTP) {
-#if KNOB_WIFI
+#if KNOB_HTTP
     portENTER_CRITICAL(&http_mux);
     http_tap_req = true;                     // sent by http_task
     portEXIT_CRITICAL(&http_mux);
@@ -2484,6 +2778,143 @@ static void face_show(bool on) {
   }
   DLog.printf("[face] %s\n", on ? "on" : "off");
 }
+
+#if KNOB_NOW_PLAYING
+// ---------- Now playing: screen ----------
+// While a track plays: COVER_IDLE_MS after the last touch / turn the idle screen is the cover + title + artist
+// (instead of the cat, and it stays). A touch only takes it down; a turn takes it down and acts at once;
+// the mode list, a page swipe and the Bluetooth confirm screen take it down too.
+// No cover / not here yet / failed = a dark disc with a note (the last track's cover is never left up)
+LV_FONT_DECLARE(font_kr20);
+static lv_obj_t *cov, *cov_img, *cov_disc, *cov_title, *cov_artist;
+static lv_image_dsc_t cov_dsc[2];
+static char cov_shown_id[NP_ID_LEN] = "";
+static bool cov_playing = false;
+#define COV_Y -28                              // cover centre, from the screen centre
+
+static void cover_init() {
+  for (int i = 0; i < 2; i++) np_buf[i] = (uint8_t *)heap_caps_malloc(COVER_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!np_buf[0] || !np_buf[1]) { DLog.println("[cover] no psram"); free(np_buf[0]); free(np_buf[1]); np_buf[0] = np_buf[1] = NULL; }
+  for (int i = 0; i < 2; i++) {
+    memset(&cov_dsc[i], 0, sizeof cov_dsc[i]);
+    cov_dsc[i].header.magic = LV_IMAGE_HEADER_MAGIC;
+    cov_dsc[i].header.cf = LV_COLOR_FORMAT_RGB565;
+    cov_dsc[i].header.w = COVER_PX;
+    cov_dsc[i].header.h = COVER_PX;
+    cov_dsc[i].header.stride = COVER_PX * 2;
+    cov_dsc[i].data_size = COVER_BYTES;
+    cov_dsc[i].data = np_buf[i];
+  }
+  cov = lv_obj_create(lv_layer_top());          // above the mode screen, below the face (made before face_init)
+  lv_obj_remove_style_all(cov);
+  lv_obj_set_size(cov, LCD_W, LCD_H);
+  lv_obj_set_style_bg_color(cov, lv_color_black(), 0);
+  lv_obj_set_style_bg_opa(cov, LV_OPA_COVER, 0);
+  lv_obj_remove_flag(cov, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_flag(cov, LV_OBJ_FLAG_HIDDEN);
+
+  cov_disc = lv_obj_create(cov);                // placeholder: a dark disc with a note
+  lv_obj_remove_style_all(cov_disc);
+  lv_obj_set_size(cov_disc, COVER_PX, COVER_PX);
+  lv_obj_set_style_radius(cov_disc, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_bg_color(cov_disc, lv_color_hex(0x161616), 0);
+  lv_obj_set_style_bg_opa(cov_disc, LV_OPA_COVER, 0);
+  lv_obj_align(cov_disc, LV_ALIGN_CENTER, 0, COV_Y);
+  lv_obj_t *note = lv_label_create(cov_disc);
+  lv_obj_set_style_text_font(note, &lv_font_montserrat_24, 0);
+  lv_obj_set_style_text_color(note, lv_color_hex(0x4a4a4a), 0);
+  lv_label_set_text(note, LV_SYMBOL_AUDIO);
+  lv_obj_center(note);
+
+  cov_img = lv_image_create(cov);
+  lv_obj_align(cov_img, LV_ALIGN_CENTER, 0, COV_Y);
+  lv_obj_add_flag(cov_img, LV_OBJ_FLAG_HIDDEN);
+
+  cov_title = lv_label_create(cov);
+  lv_obj_set_style_text_font(cov_title, &font_kr20, 0);
+  lv_obj_set_style_text_color(cov_title, lv_color_white(), 0);
+  lv_obj_set_style_text_align(cov_title, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_width(cov_title, 250);
+  lv_label_set_long_mode(cov_title, LV_LABEL_LONG_DOT);
+  lv_obj_align(cov_title, LV_ALIGN_CENTER, 0, 86);
+  lv_label_set_text(cov_title, "");
+
+  cov_artist = lv_label_create(cov);
+  lv_obj_set_style_text_font(cov_artist, &font_kr20, 0);
+  lv_obj_set_style_text_color(cov_artist, lv_color_hex(0x8a8a8a), 0);
+  lv_obj_set_style_text_align(cov_artist, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_width(cov_artist, 210);
+  lv_label_set_long_mode(cov_artist, LV_LABEL_LONG_DOT);
+  lv_obj_align(cov_artist, LV_ALIGN_CENTER, 0, 114);
+  lv_label_set_text(cov_artist, "");
+}
+
+static void cover_show(bool on) {
+  if (!cov || on == cover_on) return;
+  cover_on = on;
+  if (on) {
+    if (menu) menu_close(false);
+    lv_obj_remove_flag(cov, LV_OBJ_FLAG_HIDDEN);
+  } else {
+    lv_obj_add_flag(cov, LV_OBJ_FLAG_HIDDEN);
+  }
+  DLog.printf("[cover] %s\n", on ? "on" : "off");
+}
+
+static void cover_placeholder() {
+  lv_obj_add_flag(cov_img, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_remove_flag(cov_disc, LV_OBJ_FLAG_HIDDEN);
+  portENTER_CRITICAL(&np_mux);
+  np_shown = -1;
+  portEXIT_CRITICAL(&np_mux);
+  cov_shown_id[0] = 0;
+}
+
+static void cover_apply_track() {               // loop, when np_seq changed
+  if (!cov) return;
+  char t[sizeof np_title], a[sizeof np_artist], w[sizeof np_where], c[sizeof np_cover];
+  portENTER_CRITICAL(&np_mux);
+  strlcpy(t, np_title, sizeof t); strlcpy(a, np_artist, sizeof a);
+  strlcpy(w, np_where, sizeof w); strlcpy(c, np_cover, sizeof c);
+  bool need = c[0] && strcmp(c, cov_shown_id);  // the cover on screen already = keep it
+  strlcpy(np_want, need ? c : "", sizeof np_want);
+  portEXIT_CRITICAL(&np_mux);
+  cov_playing = t[0] != 0;
+  lv_label_set_text(cov_title, t);
+  if (a[0] && w[0]) lv_label_set_text_fmt(cov_artist, "%s · %s", a, w);
+  else lv_label_set_text(cov_artist, a[0] ? a : w);
+  if (!c[0] || need) cover_placeholder();       // a new cover: placeholder until it is all here
+}
+
+static void cover_take_ready() {                // a fully received cover -> screen (loop)
+  portENTER_CRITICAL(&np_mux);
+  int b = np_ready;
+  bool cur = b >= 0 && !strcmp(np_ready_id, np_want);
+  char id[NP_ID_LEN];
+  strlcpy(id, np_ready_id, sizeof id);
+  if (cur) { np_want[0] = 0; np_shown = b; }
+  if (b >= 0) np_ready = -1;
+  portEXIT_CRITICAL(&np_mux);
+  if (!cur) return;                              // none, or the track changed meanwhile
+  lv_image_cache_drop(&cov_dsc[b]);
+  lv_image_set_src(cov_img, &cov_dsc[b]);
+  lv_obj_remove_flag(cov_img, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_flag(cov_disc, LV_OBJ_FLAG_HIDDEN);
+  strlcpy(cov_shown_id, id, sizeof cov_shown_id);
+  DLog.printf("[cover] show %s (buf %d)\n", id, b);
+}
+
+// loop: track changes, a finished cover, idle screen (cover while playing, else the cat). Touch = wake only
+static void cover_loop() {
+  static uint32_t seen = 0;
+  if (np_seq != seen) { seen = np_seq; cover_apply_track(); }
+  cover_take_ready();
+  if (cover_wake_req) { cover_wake_req = false; cover_show(false); last_input = millis(); }
+  uint32_t idle = millis() - last_input;
+  if (cover_on && !cov_playing) cover_show(false);
+  if (!cover_on && cov_playing && !menu && !bt_ov && idle >= COVER_IDLE_MS) { face_show(false); cover_show(true); }
+}
+#endif
 
 // Eyelid line: nothing above this y is drawn (the head shows through). cover 0 = open, 1 = shut
 static float cat_lid(float cx, float cy, float cover) {
@@ -2746,7 +3177,12 @@ static void power_loop() {
   const bool want_off = idle >= LCD_OFF_IDLE_MS;
   // Same idle clock for both stages: the cat does not restart the timeout.
   // Hide the face when the screen blanks or meaningful activity resumes.
+#if KNOB_NOW_PLAYING
+  // While music is playing, the album cover replaces the idle cat.
+  face_show(!want_off && !cov_playing && idle >= FACE_IDLE_MS);
+#else
   face_show(!want_off && idle >= FACE_IDLE_MS);
+#endif
   const uint8_t brightness = want_off ? 0 : (batt && idle >= DIM_IDLE_MS ? BL_DIM_LEVEL : BL_LEVEL);
   static uint8_t applied = BL_LEVEL;
   lcd_off = want_off;
@@ -2778,7 +3214,7 @@ static void power_loop() {
 
   // Serial commands (README "Serial commands"): z = sleep now, l / L = RAM log (last 32 KB / all), o = settings,
   // u = pretend USB is off (try the BLE path), b = start BLE now, m = memory, h = BLE report handles,
-  // s = screenshot (tools/screenshot.py)
+  // k = BLE bond store, v = battery discharge CSV, s = screenshot (tools/screenshot.py)
   bool force = false;
   while (Serial.available()) {
     int c = Serial.read();
@@ -3181,6 +3617,9 @@ void setup() {
   lv_timer_set_period(lv_indev_get_read_timer(tp), 10);
   lv_indev_set_long_press_time(tp, MODE_LONG_PRESS_MS);
   ui_build();
+#if KNOB_NOW_PLAYING
+  cover_init();                                  // before face_init: same lv_layer_top, the face on top
+#endif
   face_init();
   last_input = millis();
   lcd_activity_at = last_input;
@@ -3202,8 +3641,13 @@ void setup() {
   WiFi.mode(WIFI_STA);
   WiFi.setHostname("knob");
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  // Task stack in PSRAM (internal RAM is tight with BLE). This task never writes flash (NVS) - move it back to internal RAM if it ever does
+  // Task stacks in PSRAM (internal RAM is tight with BLE). These tasks never write flash (NVS) - move them back to internal RAM if they ever do
+#if KNOB_HTTP
   xTaskCreatePinnedToCoreWithCaps(http_task, "http", 6144, NULL, 1, NULL, 0, MALLOC_CAP_SPIRAM);   // outgoing HTTP only, nothing listens
+#endif
+#if KNOB_NP_WIFI
+  xTaskCreatePinnedToCoreWithCaps(np_wifi_task, "np", 8192, NULL, 1, NULL, 0, MALLOC_CAP_SPIRAM);  // outgoing only: events + covers
+#endif
 #endif
 }
 
@@ -3245,6 +3689,7 @@ void loop() {
     last_input = millis();
   } else if (steps != 0) {
     used_steps = ks;
+    cover_show(false);                         // on the cover, the turn acts at once
     last_input = millis();
     last_knob_t = last_input;
     volume_tap_cancel();
@@ -3319,7 +3764,7 @@ void loop() {
       if (kind == MODE_PC_VOLUME)
         ok = volume_send_steps((int8_t)(dir * n));
       else if (kind == MODE_HTTP) {
-#if KNOB_WIFI
+#if KNOB_HTTP
         portENTER_CRITICAL(&http_mux);
         http_pending += dir * n * HTTP_DELTA_PER_STEP;   // sent by http_task
         portEXIT_CRITICAL(&http_mux);
@@ -3380,8 +3825,10 @@ void loop() {
 
 #if KNOB_WIFI
   // HTTP result -> mode label; Wi-Fi state -> log (once a second)
+#if KNOB_HTTP
   static uint32_t seen_http = 0;
   if (http_seq != seen_http) { seen_http = http_seq; apply_mode(); }
+#endif
   static uint32_t last_wifi = 0;
   static wl_status_t last_st = WL_IDLE_STATUS;
   if (millis() - last_wifi > 1000) {
@@ -3404,7 +3851,8 @@ void loop() {
   // Radial: any output report from the PC = "agent alive" (only the arrival time is kept; effect = mode name colour).
   // 1.3.0: byte0 2/3 = settings channel (settings_handle checks everything). USB Out is a byte queue: take whole
   // 63-byte reports; a first byte that is none of 1/2/3 (or a bad settings header) = out of step after an overflow
-  // -> drop the queue, the next report starts clean
+  // -> drop the queue, the next report starts clean.
+  // byte0 4 (track text) and 5 (cover piece) are reserved for a possible PC now-playing source - not handled yet
   {
     uint8_t r[AGENT_REPORT_SIZE];
     bool got_any = false;
@@ -3469,8 +3917,11 @@ void loop() {
 
   bat_poll(false);                             // battery voltage and symbol (every 10 s)
 
-  // The waking finger is swallowed by touch_read_cb; reset the idle clock.
+  // Waking touch is swallowed by touch_read_cb; reset the idle clock.
   if (face_wake_req) { face_wake_req = false; face_show(false); last_input = millis(); }
+#if KNOB_NOW_PLAYING
+  cover_loop();
+#endif
 
   // BLE: pairing, link checks, advertising. Refresh the screen when the host task changed something
   bt_loop();

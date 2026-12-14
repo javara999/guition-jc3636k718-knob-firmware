@@ -9,6 +9,16 @@ and were never published. Their changes are included in the next published versi
 
 ---
 
+## 1.4.2a1 — 2026-12-14 (GitHub / Gitea integration)
+
+- Merge the GitHub 1.4.1 branch (optional now-playing display, Bluetooth pairing fixes, PC-agent 0.7.0 updates, documentation) with the Gitea development branch (USB Audio Class 1, hardware volume control, 3.5 mm safety cap, radial gesture and animation options, 5-minute display idle timeout).
+- Keep the UAC1 IAD patched Arduino build script and audio-route safety pre-check; do not alter the deployed ESP32 firmware until the combined firmware is separately validated.
+- Preserve both source histories in a merge commit; all custom features remain opt-in where available.
+
+**한국어 요약:** GitHub 1.4.1 기능과 Gitea의 USB 오디오·제스처·애니메이션·볼륨 안전 기능을 통합. 기존 실기 펌웨어는 별도 검증 전까지 유지합니다.
+
+---
+
 ## PC agent — 2026-12-14 (safe 3.5 mm output switching)
 
 - When switching from PC playback to the knob's analog 3.5 mm output, pre-limit the *knob's own* Windows endpoint to no more than 25%, or the current source volume if it is lower.
@@ -55,6 +65,91 @@ and were never published. Their changes are included in the next published versi
 - Source commit: `87e8487`.
 
 **한국어 요약:** 원판 회전 애니메이션 및 PC 에이전트 선택 기능 추가.
+
+---
+
+## 1.4.1 — 2026-12-06
+
+### Firmware
+- **Fix: while pairing, another paired computer could hold the knob so the new device never saw it.** During the
+  pairing window the knob drops every host except the one being paired, but with several paired hosts reconnecting
+  (here a laptop and a desktop, dozens of times a minute) some of them stayed connected until the window closed. While
+  connected the knob does not advertise, so the device you were pairing did not list it. Three causes, all fixed:
+  - A host that reconnected within 3 s got the same connection handle back, and the "don't drop the same link twice"
+    guard matched on the handle alone, so the new link was never dropped. Same link now = same handle **and** same
+    connect time.
+  - When encryption finished before the connect callback and the knob dropped that link, the library never reported
+    the disconnect, so the knob kept believing it was connected. Disconnects are now taken from NimBLE directly
+    (log `[bt] link down`).
+  - A drop right after early encryption was sometimes refused by the stack (`rc 7`). A link the knob decided to drop
+    is now asked again every 0.5 s until it is gone (log `[bt] drop N again`), and if a second host connects in the
+    meantime the old link is ended before the new one is tracked (`[bt] drop N (replaced by M)`).
+- Tested on a knob with three paired hosts, a 60 s pairing window and two of them reconnecting all the time: every
+  reconnect was dropped and the knob kept advertising (before: one host held the link for 49-57 s).
+- Same Bluetooth descriptor and settings as 1.3.0 — update with `knob-1.4.1-app.bin`, no re-pairing.
+- Workaround for 1.4.0 and older: turn off Bluetooth on your other paired computers while pairing a new one.
+
+**한국어 요약:** 고침: 묶는 동안 다른 묶인 컴퓨터가 다이얼을 붙잡아 새 기기 목록에 다이얼이 안 뜨던 것. 묶인 기기
+여럿이 계속 다시 붙으면 일부가 페어링 창이 끝날 때까지 연결을 잡았고, 그동안 다이얼은 광고를 멈춤. 원인 셋 모두 고침 —
+① 3초 안에 다시 붙으면 같은 연결 번호를 받는데 "같은 연결 두 번 안 끊기" 가 번호만 봐서 새 연결을 안 끊음 → 번호 +
+연결 시각으로 ② 암호화가 먼저 끝난 연결을 끊으면 라이브러리가 끊김을 안 알려 줘 연결된 줄 앎 → NimBLE 끊김 사건을
+직접 받음 (`[bt] link down`) ③ 그 직후 끊기가 거절될 때가 있음 (`rc 7`) → 끊기로 한 연결은 0.5초마다 다시
+(`drop N again`), 그 사이 다른 기기가 붙으면 옛 연결부터 끊음 (`replaced by`). 묶인 기기 셋·계속 다시 붙는 둘로
+시험: 매번 끊기고 광고 유지 (전: 한 기기가 49~57초 잡음). 블루투스·설정 1.3.0 과 같음, app.bin 으로 업데이트
+(다시 묶기 필요 없음). 1.4.0 이하 우회: 새 기기를 묶는 동안 다른 묶인 컴퓨터의 블루투스를 끄기.
+
+---
+
+## PC agent 0.7.0 — 2026-12-05 (firmware unchanged, works with 1.3.0+)
+
+- **The menu belongs to the app it was opened for**, like a Windows popup menu: going to another app now closes a menu
+  the knob opened (adjust mode included) and the set switches at once. Before, the switch waited for the 3 s close, so
+  a tap in the newly clicked app could still send the old set's keys. A pinned menu leaves adjust mode and redraws
+  with the new set; only dragging it still makes the switch wait until you drop it.
+- **Fix: Chrome tab switches were sometimes missed** until the next app change. A taskbar click can be followed by a
+  late foreground event for the taskbar itself (about 9 ms after); the agent trusted that event and watched the wrong
+  window's title. It now asks Windows for the real foreground window each time; `agent.log` notes
+  `foreground event X is stale, now Y` when it happens.
+- **Selected slot stands out more**: a lighter wedge behind the icon plus a thicker rim arc (was a soft bubble and a
+  thin arc). Both colours are settings — top-level `sel_arc_color` (default `#0A84FF`, also the adjust-mode arc) and
+  `sel_fill_color` (default `#1E2C42`), and two colour pickers in the settings window (**General**). An existing
+  `config.json` without them gets the defaults.
+- **`build_exe.bat` keeps your files**: PyInstaller wipes `dist\desk_agent`, which deleted the `config.json`,
+  `usage_log.csv`, `agent.log` and `state.json` kept next to the exe. They are now moved aside and put back.
+
+**한국어 요약:** PC agent 0.7.0 (펌웨어 그대로). **메뉴는 연 앱의 것** — 다른 앱으로 가면 다이얼로 연 메뉴가 닫히고
+(조절 포함) 세트가 바로 바뀜 (전에는 3초 닫힘을 기다려, 새로 누른 앱에 옛 세트 키가 갈 수 있었음). 고정 메뉴는 조절만
+끝내고 새 세트로, 끌고 있을 때만 기다림. **크롬 탭 전환을 가끔 놓치던 것 고침** (작업 표시줄 클릭 뒤 늦게 온 알림을 믿었음
+→ 매번 지금 앞 창을 다시 물음). **고른 칸이 더 잘 보이게** — 밝힌 부채꼴 + 두꺼운 호, 색 둘 (`sel_arc_color`·
+`sel_fill_color`) 은 설정 화면 **전체** 에서 고름. **`build_exe.bat` 이 다시 빌드할 때 사용자 파일을 지우던 것 고침.**
+
+---
+
+## 1.4.0 — 2026-12-05
+
+### Firmware
+- **New, optional: now playing.** While something plays, the idle screen shows the album cover (round), title and
+  artist instead of the cat — 4 s after you last touched the knob. A touch only takes it down, a turn takes it down and
+  acts at once. Source = **your own small server** on the home network over Wi-Fi: the knob keeps one server-sent event
+  stream open and fetches each new cover (180 x 180 RGB565). The knob knows no music service, and no example server is
+  included. Format, timings, security notes and troubleshooting: [docs/wifi.md](docs/wifi.md).
+- **Two build switches**, both off in the release binaries: `KNOB_NOW_PLAYING` (cover screen + Korean font) and
+  `KNOB_WIFI`. With both off the firmware behaves exactly like 1.3.2 (same symbols, same size).
+- **Wi-Fi builds: the HTTP mode now appears only when `HTTP_URL` is set** in `secrets.h` (before: always with
+  `KNOB_WIFI 1`). Setting `KNOB_WIFI 1` with neither `HTTP_URL` nor `NP_BASE_URL` stops the build with a message.
+- Text is cut at UTF-8 character boundaries; Korean titles use a NanumGothic subset (`font_kr20.c`, SIL OFL 1.1 —
+  see `THIRD_PARTY_NOTICES.md`).
+- Reserved, not handled yet: vendor HID output report byte0 **4** (track text) and **5** (cover piece), for a possible
+  later source where the PC agent sends now-playing over USB / Bluetooth.
+- Docs: the Wi-Fi part of the README moved to [docs/wifi.md](docs/wifi.md) / [docs/wifi.ko.md](docs/wifi.ko.md).
+- Same Bluetooth descriptor and settings as 1.3.0 — update with `knob-1.4.0-app.bin`, no re-pairing.
+
+**한국어 요약:** 새 기능 (선택): 곡 표시 — 음악이 나오는 동안 대기 화면이 고양이 대신 앨범 커버 (둥글게)·제목·가수
+(마지막 조작 4초 뒤). 터치는 커버만 내리고, 노브는 내리면서 바로 동작. 정보는 **직접 만든 집 안 서버** 에서 Wi-Fi 로
+받음 (SSE 하나 + 새 커버마다 180×180 RGB565). 예시 서버는 없음. 규격·보안·문제 찾기 = [docs/wifi.ko.md](docs/wifi.ko.md).
+빌드 스위치 둘 (`KNOB_NOW_PLAYING`·`KNOB_WIFI`), Release bin 은 둘 다 꺼져 있어 1.3.2 와 똑같이 동작.
+Wi-Fi 빌드는 이제 `HTTP_URL` 이 있을 때만 HTTP 모드가 나옴. 한글 글꼴 = 나눔고딕 일부 (OFL). HID 출력 4·5 번은
+나중 PC agent 출처용으로 예약. 블루투스·설정 1.3.0 과 같음, app.bin 으로 업데이트 (다시 묶기 필요 없음).
 
 ---
 

@@ -20,8 +20,8 @@ When you see the ✅ text at the end of a step, go on. If you see something else
 1. In File Explorer open the **C: drive** and make a new folder named **`knob`** → `C:\knob`
 2. **Get the firmware**: on the [latest release page](https://github.com/leeyj/guition-jc3636k718-knob-firmware/releases/latest), under *Assets*,
    download these two files into `C:\knob`:
-   - `knob-1.3.2-full.bin` (first install)
-   - `knob-1.3.2-app.bin` (later updates)
+   - `knob-1.4.1-full.bin` (first install)
+   - `knob-1.4.1-app.bin` (later updates)
 3. **Get the flashing tool (esptool)**: on the [esptool release page](https://github.com/espressif/esptool/releases/latest), under *Assets*,
    download **`esptool-v5.…-windows-amd64.zip`** (the one with `windows-amd64` in its name).
    - Open the zip. Inside the `esptool-windows-amd64` folder, copy **only `esptool.exe`** into `C:\knob`.
@@ -30,8 +30,8 @@ When you see the ✅ text at the end of a step, go on. If you see something else
 
 ```
 esptool.exe
-knob-1.3.2-app.bin
-knob-1.3.2-full.bin
+knob-1.4.1-app.bin
+knob-1.4.1-full.bin
 ```
 
 > If you cannot see the endings (`.bin`, `.exe`): in Explorer turn on *View → Show → File name extensions*.
@@ -138,7 +138,7 @@ Finally, **also copy `C:\knob\stock_16MB.bin`** (16,384 KB) to a USB stick or cl
 ## 5. Install the new firmware
 
 ```
-.\esptool.exe --port $port write-flash 0 knob-1.3.2-full.bin
+.\esptool.exe --port $port write-flash 0 knob-1.4.1-full.bin
 ```
 
 Takes 10 seconds to 1 minute. Do not unplug the cable until it finishes.
@@ -170,7 +170,7 @@ Your settings (mode, Bluetooth pairings) are kept.
 4. Paste this, **with the file name changed to the file you downloaded**:
 
 ```
-.\esptool.exe --port $port write-flash 0x10000 knob-1.3.2-app.bin
+.\esptool.exe --port $port write-flash 0x10000 knob-1.4.1-app.bin
 ```
 
 ✅ `Hash of data verified.` and the knob restarts — done.
@@ -208,7 +208,7 @@ Your settings (mode, Bluetooth pairings) are kept.
 Open `SHA256SUMS.txt` from the release page, then in PowerShell:
 
 ```
-Get-FileHash knob-1.3.2-full.bin
+Get-FileHash knob-1.4.1-full.bin
 ```
 
 The long text (Hash) must match the line for the same file in `SHA256SUMS.txt` (upper/lower case does not matter).

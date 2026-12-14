@@ -19,6 +19,7 @@ Ignored windows (taskbar, desktop, Start, search, Alt+Tab, Snipping Tool, this a
 import ctypes as C
 import os
 import sys
+import time
 from ctypes import wintypes as W
 
 user32 = C.WinDLL("user32", use_last_error=True)
@@ -64,6 +65,12 @@ FRAME_HOST = "applicationframehost.exe"  # Store apps: the real app is a child w
 OWN_EXES = {os.path.basename(sys.executable).lower()}
 if not getattr(sys, "frozen", False):  # script: the settings window runs under pythonw / python
     OWN_EXES |= {"python.exe", "pythonw.exe"}
+
+
+def dlog(*a):
+    """[auto] line with time. Never pass window titles."""
+    t = time.time()
+    print(f"[auto {time.strftime('%H:%M:%S', time.localtime(t))}.{int(t * 1000) % 1000:03d}]", *a, flush=True)
 
 
 def _pid(hwnd):
@@ -212,6 +219,15 @@ class Watcher:
                 if id_obj != OBJID_WINDOW or id_child != 0 or hwnd != user32.GetForegroundWindow():
                     return
             else:
+                # Events can arrive out of order (taskbar click: chrome, then a late explorer
+                # event 9 ms after) -> trusting the event's hwnd left the title hook on explorer and
+                # every tab switch was missed until the next app change. Use the real foreground now.
+                now_fg = user32.GetForegroundWindow()
+                fp = _pid(hwnd) if hwnd else 0
+                if now_fg and now_fg != hwnd:
+                    np_ = _pid(now_fg)
+                    dlog(f"foreground event {_exe(fp) if fp else '-'} is stale, now {_exe(np_) if np_ else '-'}")
+                    hwnd = now_fg
                 self._track_title(hwnd)
             self._on_change(hwnd)
         except Exception as e:  # never let an exception escape into Win32

@@ -41,6 +41,8 @@
     "editor.unsupported_key": "Unsupported key: {code}",
     "editor.idle": "Auto close (s)",
     "editor.size": "Menu size (px)",
+    "editor.sel_arc": "Selected slot: rim arc",
+    "editor.sel_fill": "Selected slot: background",
     "editor.hold_ms": "Key hold (ms)",
     "editor.gap_ms": "Between keys (ms)",
     "editor.hint_timing": "Timing: the closest value wins — slot > set > general. Leave empty to use the value above.",

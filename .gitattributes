@@ -1,0 +1,4 @@
+# Windows batch files need CRLF (cmd labels can break with LF)
+*.bat text eol=crlf
+# git apply requires LF-only unified diff hunks on Windows
+*.patch text eol=lf

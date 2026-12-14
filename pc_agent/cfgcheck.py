@@ -18,6 +18,8 @@ SLOTS_MAX = 12
 IDLE_MIN, IDLE_MAX = 0.5, 60  # idle_close_s and an adjust slot's close_s
 DEFAULT_HOLD_MS, DEFAULT_GAP_MS = 0, 30
 _HEX4 = re.compile(r"^[0-9A-Fa-f]{4}$")
+_COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
+DEFAULT_SEL_ARC, DEFAULT_SEL_FILL = "#0A84FF", "#1E2C42"  # selected slot: rim arc, wedge
 
 
 class ConfigError(ValueError):
@@ -53,6 +55,13 @@ def _num(d, key, default, lo, hi, where):
     if not isinstance(v, (int, float)) or isinstance(v, bool) or not lo <= v <= hi:
         raise ConfigError(f"{where}: {key} must be a number {lo}~{hi}, got {v!r}")
     return v
+
+
+def _color(d, key, default):
+    v = d.get(key, default)
+    if not isinstance(v, str) or not _COLOR.match(v):
+        raise ConfigError(f"config: {key} must be a color like '#1E2C42', got {v!r}")
+    return tuple(int(v[i:i + 2], 16) for i in (1, 3, 5))
 
 
 def _timing(d, base, where):
@@ -105,6 +114,8 @@ def check(cfg):
         raise ConfigError(f"language: 'auto' or a code like 'en', 'ko', 'pt-BR', got {language!r}")
     idle_s = float(_num(cfg, "idle_close_s", 3, IDLE_MIN, IDLE_MAX, "config"))
     base_px = int(_num(cfg, "size_px", 300, 150, 800, "config"))
+    sel_arc = _color(cfg, "sel_arc_color", DEFAULT_SEL_ARC)
+    sel_fill = _color(cfg, "sel_fill_color", DEFAULT_SEL_FILL)
     top = _timing(_obj(cfg.get("key_timing", {}), "key_timing"), (DEFAULT_HOLD_MS, DEFAULT_GAP_MS), "key_timing")
 
     _names(cfg, "ignore_apps", "config", exe=True)
@@ -150,7 +161,9 @@ def check(cfg):
                 slot["close_s"] = float(_num(s, "close_s", idle_s, IDLE_MIN, IDLE_MAX, sw))
             out.append(slot)
         out_sets.append((name, out))
-    return Settings(cfg, hotkey, hk, idle_s, base_px, out_sets, language)
+    st = Settings(cfg, hotkey, hk, idle_s, base_px, out_sets, language)
+    st.sel_arc, st.sel_fill = sel_arc, sel_fill  # (r, g, b)
+    return st
 
 
 def dumps(cfg):

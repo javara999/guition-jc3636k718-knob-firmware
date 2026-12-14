@@ -1,5 +1,5 @@
 """Radial menu image (Pillow, RGBA). Dark disc, icons around the rim,
-selected slot = soft bubble + blue arc, center = set name / icon / label / keys."""
+selected slot = lighter wedge + blue rim arc, center = set name / icon / label / keys."""
 import math
 import os
 
@@ -22,10 +22,21 @@ ICON = (178, 178, 184)
 ICON_SEL = (255, 255, 255)
 BUBBLE = (58, 58, 62)
 ACCENT = (10, 132, 255)
+SEL_ARC_W = 0.06  # selected-slot arc width, fraction of radius (0.035 before 0.7.0)
+# Selected slot = lighter wedge behind the icon + rim arc (0.7.0). Both colors come from config
+# (sel_arc_color / sel_fill_color) through set_colors(); ACCENT is also the adjust-mode arc.
+SEL_FILL = (30, 44, 66)
+SEL_WEDGE_IN = 0.57  # wedge inner edge, fraction of radius (icons sit at 0.76)
 TEXT = (245, 245, 247)
 SUB = (152, 152, 160)
 
 _font_cache = {}
+
+
+def set_colors(arc, fill):
+    """Config colors as (r, g, b). Cached frames must be dropped by the caller."""
+    global ACCENT, SEL_FILL
+    ACCENT, SEL_FILL = tuple(arc), tuple(fill)
 
 
 def _font(path, px):
@@ -150,11 +161,14 @@ def render(set_name, slots, sel, diameter):
         x = c + ring * math.cos(math.radians(ang))
         y = c + ring * math.sin(math.radians(ang))
         if i == sel:
-            d.ellipse([x - bub, y - bub, x + bub, y + bub], fill=BUBBLE)
             gap = min(4.0, step * 0.08)
-            inset = rim_w / 2 + SS
-            d.arc([c - R + inset, c - R + inset, c + R - inset, c + R - inset],
-                  start=ang - step / 2 + gap, end=ang + step / 2 - gap, fill=ACCENT, width=rim_w)
+            a0, a1 = ang - step / 2 + gap, ang + step / 2 - gap
+            r_out = R - SS - 1
+            r_in = R * SEL_WEDGE_IN
+            d.pieslice([c - r_out, c - r_out, c + r_out, c + r_out], a0, a1, fill=SEL_FILL)
+            d.pieslice([c - r_in, c - r_in, c + r_in, c + r_in], a0 - 1, a1 + 1, fill=BG)  # cut the inner part
+            sel_w = max(1, int(R * SEL_ARC_W))
+            d.arc([c - r_out, c - r_out, c + r_out, c + r_out], a0, a1, fill=ACCENT, width=sel_w)
         if ifont:
             d.text((x, y), _glyph(s.get("icon")), font=ifont, anchor="mm",
                    fill=ICON_SEL if i == sel else ICON)

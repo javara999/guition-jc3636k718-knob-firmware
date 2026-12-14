@@ -9,8 +9,8 @@
  */
 #pragma once
 #include <stdint.h>
-#ifndef KNOB_WIFI
-#define KNOB_WIFI 0             // set in knob.ino
+#ifndef KNOB_HTTP
+#define KNOB_HTTP 0             // set in knob.ino (KNOB_WIFI + HTTP_URL)
 #endif
 
 // The value is stored in NVS ("mode") - keep the numbers
@@ -18,7 +18,7 @@ enum ModeKind : uint8_t {
   MODE_PC_VOLUME = 0,   // turn = volume keys (1 key per detent, 2% on Windows), tap = play/pause, double tap = audio output toggle, speaker icon = mute
   MODE_SCROLL    = 1,   // turn = mouse wheel (vertical or horizontal), tap = switch axis, bottom button = accel / fine
   MODE_TIMER     = 2,   // turn = set minutes (while stopped), tap = start/pause. LED ring = remaining time
-  MODE_HTTP      = 3,   // KNOB_WIFI only: turn / tap = HTTP POST to HTTP_URL (secrets.h). No USB input is sent
+  MODE_HTTP      = 3,   // KNOB_WIFI + HTTP_URL only: turn / tap = HTTP POST to HTTP_URL (secrets.h). No USB input is sent
   MODE_TOY       = 4,   // fidget toy: slow = two click sounds (haptics), flick and let go = spinning top. Sends nothing
   MODE_BT        = 5,   // pick the Bluetooth (BLE) target: turn = browse slots, tap = use / pair, trash = forget
   MODE_MEDIA     = 6,   // not in the list: second page of Scroll (swipe left). Turn = next / previous track, tap = play/pause
@@ -38,7 +38,7 @@ static const ModeDef MODES[] = {
   {"Toy",       MODE_TOY},
   {"BT",        MODE_BT},
   {"Radial",    MODE_AGENT},
-#if KNOB_WIFI
+#if KNOB_HTTP
   {"HTTP",      MODE_HTTP},
 #endif
 };
@@ -223,7 +223,7 @@ static const char *const BT_SLOT_NAMES[BT_SLOTS] = {"Main PC", "Laptop", "Etc"};
 #define TOY_BRAKE_SPS       6.0f        // per detent against it
 #define TOY_RUN_END_MS      600         // no detent for this long = one "run" ended -> one summary line on serial (tuning)
 
-// HTTP mode (KNOB_WIFI 1): detents are summed while a request is in flight and sent together.
+// HTTP mode (KNOB_WIFI 1 + HTTP_URL): detents are summed while a request is in flight and sent together.
 // Body: {"event":"turn","delta":-3} or {"event":"tap"}. If the reply JSON has "value": <int>, it is shown
 #define HTTP_DELTA_PER_STEP 1
 #define HTTP_DELTA_MAX      50          // clamp per request
@@ -240,6 +240,12 @@ static const char *const BT_SLOT_NAMES[BT_SLOTS] = {"Main PC", "Laptop", "Etc"};
 // Idle face after 1 minute; backlight off after 5 minutes total on USB or battery.
 #define FACE_IDLE_MS        (60UL * 1000)
 #define LCD_OFF_IDLE_MS     (5UL * 60 * 1000)
+
+// Now playing (KNOB_NOW_PLAYING): while a track plays, the cover screen comes COVER_IDLE_MS after the last input
+#define COVER_IDLE_MS       4000
+#define COVER_PX            180                  // the server sends COVER_PX x COVER_PX RGB565 = 64,800 bytes
+#define COVER_RETRY_MS      30000                // a cover that failed is tried again after this long
+#define NP_QUIET_MS         40000                // nothing on the event stream this long -> reconnect (servers ping)
 
 // Bottom LED ring (12x WS2812): colour = the mode FLASH colour, brightness in %.
 // Dim at rest, brighter while turning/tapping, then fades back

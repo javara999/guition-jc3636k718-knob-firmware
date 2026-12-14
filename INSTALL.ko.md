@@ -20,8 +20,8 @@
 1. 파일 탐색기에서 **C 드라이브**를 열고 새 폴더를 만들어 이름을 **`knob`** 으로 합니다 → `C:\knob`
 2. **펌웨어 받기**: [최신 릴리즈 페이지](https://github.com/leeyj/guition-jc3636k718-knob-firmware/releases/latest) 아래쪽 *Assets* 에서
    두 파일을 받아 `C:\knob` 에 넣습니다.
-   - `knob-1.3.2-full.bin` (처음 설치용)
-   - `knob-1.3.2-app.bin` (나중 업데이트용)
+   - `knob-1.4.1-full.bin` (처음 설치용)
+   - `knob-1.4.1-app.bin` (나중 업데이트용)
 3. **굽는 도구(esptool) 받기**: [esptool 릴리즈 페이지](https://github.com/espressif/esptool/releases/latest) 의 *Assets* 에서
    **`esptool-v5.…-windows-amd64.zip`** 을 받습니다 (이름에 `windows-amd64` 가 들어간 것).
    - zip 을 열면 `esptool-windows-amd64` 폴더가 있습니다. 그 안의 **`esptool.exe` 하나만** `C:\knob` 로 복사합니다.
@@ -30,8 +30,8 @@
 
 ```
 esptool.exe
-knob-1.3.2-app.bin
-knob-1.3.2-full.bin
+knob-1.4.1-app.bin
+knob-1.4.1-full.bin
 ```
 
 > 파일 이름 끝(`.bin`, `.exe`)이 안 보이면: 탐색기 위쪽 *보기 → 표시 → 파일 확장명* 을 켜세요.
@@ -139,7 +139,7 @@ Verification successful (digest matched).
 ## 5. 새 펌웨어 설치
 
 ```
-.\esptool.exe --port $port write-flash 0 knob-1.3.2-full.bin
+.\esptool.exe --port $port write-flash 0 knob-1.4.1-full.bin
 ```
 
 10초~1분 걸립니다. 끝날 때까지 케이블을 뽑지 마세요.
@@ -171,7 +171,7 @@ PowerShell 창은 이제 닫아도 됩니다. 🎉
 4. 아래 명령에서 **파일 이름을 받은 파일 이름으로 바꿔서** 붙여 넣습니다:
 
 ```
-.\esptool.exe --port $port write-flash 0x10000 knob-1.3.2-app.bin
+.\esptool.exe --port $port write-flash 0x10000 knob-1.4.1-app.bin
 ```
 
 ✅ `Hash of data verified.` 가 나오고 다이얼이 다시 켜지면 끝입니다.
@@ -209,7 +209,7 @@ PowerShell 창은 이제 닫아도 됩니다. 🎉
 릴리즈 페이지의 `SHA256SUMS.txt` 를 열고, PowerShell 에서:
 
 ```
-Get-FileHash knob-1.3.2-full.bin
+Get-FileHash knob-1.4.1-full.bin
 ```
 
 나오는 긴 글자(Hash)가 `SHA256SUMS.txt` 의 같은 파일 줄과 같으면 됩니다 (대문자·소문자 차이는 무시).

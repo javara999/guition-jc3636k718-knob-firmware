@@ -8,17 +8,21 @@ Arduino firmware for the **Guition JC3636K718** (1.8" round 360×360 LCD, rotary
 bottom LED ring, battery) that turns it into a USB / Bluetooth desk knob: PC volume, mouse-wheel scrolling,
 media keys, a timer, a fidget toy, and a radial shortcut menu on your PC — with automatic LCD blanking when idle.
 
+> **At a glance:** the release binaries are plain USB / Bluetooth — Wi-Fi off, no cloud, no OTA. Home Assistant users
+> can build with the optional Wi-Fi **HTTP mode**, which sends knob turns and taps to a URL such as an HA webhook
+> ([Optional: Wi-Fi](#optional-wi-fi-http-mode-now-playing)).
+
 <img src="docs/cat_face.png" width="240" alt="idle cat face">
 
 ### Demo
 
 **Scroll** — the knob as a mouse wheel (here: reading a webtoon).
 
-https://github.com/user-attachments/assets/90df2c05-7f40-46dc-93aa-4257633bb31d
+https://github.com/user-attachments/assets/4de1b80b-8c61-4770-8f6b-e713768c6225
 
 **Radial** — with the PC agent, a knob turn picks a shortcut from a radial menu (here: Excel).
 
-https://github.com/user-attachments/assets/61b5023d-73cf-4036-a18f-816baf54387e
+https://github.com/user-attachments/assets/e5d74abe-3f38-4837-a944-2560f5d6ea93
 
 **Just want to use it?** Follow **[INSTALL.md](INSTALL.md)** — a step-by-step guide (copy, paste, check) with the
 prebuilt files from [Releases](https://github.com/leeyj/guition-jc3636k718-knob-firmware/releases/latest): backup, install,
@@ -121,8 +125,8 @@ knob (e.g. the Waveshare one). Use that board's own pins.
 - After 60 seconds without meaningful activity the animated cat appears; after 300 seconds total the LCD backlight turns off. The first touch/turn only wakes the screen. Actual audio playback, host volume/route changes and automatic mode changes keep or wake the display; periodic heartbeats and silent PCM do not.
 - Bottom of the screen: a battery symbol (charging, or 5 steps; red at 1 step or less). Version and battery
   voltage (or `USB`) are under the mode list. The last battery run time (`bat 5h12m`) is in the boot log.
-- **On battery** (PC not holding the USB link): dims after 30 s, cat after 60 s, backlight off and deep sleep after 5 min of inactivity, knob or touch wakes it. Running/ringing timers and pairing keep the screen awake.
-- Tuning numbers (detent size, acceleration, haptic effects, colours, timeouts) are all in `knob/modes.h`.
+- **On battery** (PC not holding the USB link): dims after 30 s, cat after 60 s, backlight off and deep sleep after 5 min of inactivity; knob or touch wakes it. Running/ringing timers and pairing keep the screen awake.
+- Tuning numbers (detent size, acceleration, haptic effects, colours, timeouts) are in \`knob/modes.h\`; knob debounce, backlight and USB voltage threshold are at the top of \`knob/knob.ino\`.
 
 ### Bluetooth (BLE HID)
 
@@ -168,30 +172,29 @@ What the PC *can* set (1.3.0): one fixed-format settings report changes only the
 direction and Scroll colours. The knob checks every field and keeps its old values on anything wrong. Any program
 on a connected PC can send it (no admin rights needed), but it can never change keys or actions, and BT can't be hidden.
 
-### Optional: Wi-Fi + HTTP mode (e.g. Home Assistant)
+### Optional: Wi-Fi (HTTP mode, now playing)
 
-Off by default. To turn it on:
+Off by default. Two optional features, both **outgoing only** (nothing listens on the knob, no OTA):
 
-1. Copy `knob/secrets.example.h` to `knob/secrets.h` and fill in Wi-Fi and `HTTP_URL`. **`secrets.h` is git-ignored — never commit it.**
-2. In `knob/knob.ino` set `#define KNOB_WIFI 1` and build.
+- **HTTP mode** (e.g. Home Assistant): a mode **HTTP** at the end of the list. Turning sends `POST HTTP_URL` with
+  `{"event":"turn","delta":-3}`, tapping sends `{"event":"tap"}`; a `"value": 42` in the reply is shown on screen.
+- **Now playing**: while something plays, the idle screen shows the album cover, title and artist instead of the cat
+  (4 s after you last touched the knob). A touch only takes it down, a turn takes it down and acts at once.
+  The knob does not know any music service: **you run a small server** that speaks the format in the Wi-Fi doc
+  (no example server is included).
 
-A mode **HTTP** appears at the end of the list. Turning sends `POST HTTP_URL` with `{"event":"turn","delta":-3}`,
-tapping sends `{"event":"tap"}` (detents turned while a request is in flight are added together). If the reply is
-JSON with `"value": 42`, the number is shown on screen — e.g. reply with the current light level.
-Works with a Home Assistant [webhook trigger](https://www.home-assistant.io/docs/automation/trigger/#webhook-trigger).
+To turn on:
 
-Still outgoing-only: nothing listens on the device, and replies never turn into USB input.
-On battery, Wi-Fi gives up after 20 s without a connection and retries when the PC is back.
+1. Copy `knob/secrets.example.h` to `knob/secrets.h` and fill in Wi-Fi plus `HTTP_URL` (HTTP mode), `NP_BASE_URL` (now playing) or both.
+   **`secrets.h` is git-ignored — never commit it.**
+2. In `knob/knob.ino` set `#define KNOB_WIFI 1` (and `#define KNOB_NOW_PLAYING 1` for now playing), then build.
 
-What was tested, and what is up to you:
+**Settings, wire format, timings, security notes and troubleshooting: [docs/wifi.md](docs/wifi.md).** In short:
+what comes back only changes the screen, never USB or Bluetooth input; use `http://` and IP addresses on your home
+network; your Wi-Fi password, URLs and keys end up inside the binary — never share a binary built with your `secrets.h`.
 
-- **Tested:** a plain `http://` URL on the home network (my own server, by IP; not yet with Home Assistant itself). Use the IP address —
-  the knob has no mDNS, so names like `homeassistant.local` may not resolve.
-- **Cloud / `https://` URLs** (e.g. a hub that only has a cloud API): the firmware sets no CA certificate, so
-  certificate checking is not set up. If you call an `https://` service, add certificate checking yourself.
-- **Your Wi-Fi password, `HTTP_URL` and auth header are inside the built binary** (and on the knob's flash,
-  readable over USB). Do not share a binary you built with your `secrets.h`. A webhook ID or token in the URL is a secret too —
-  if the knob is lost, change the Wi-Fi password and revoke the webhook / token.
+Reserved for later (not handled yet): vendor HID output report byte0 **4** (track text) and **5** (cover piece),
+for a possible PC-agent source of now playing.
 
 ### Serial commands
 
@@ -230,7 +233,7 @@ Please attach `l` output (and a screenshot if the screen looks wrong) to bug rep
 1. Open `knob/knob.ino` in the IDE and pick **ESP32S3 Dev Module** with:
    USB CDC On Boot = **Enabled**, USB Mode = **USB-OTG (TinyUSB)**, Flash Size = **16MB**,
    Partition Scheme = **Custom**, PSRAM = **OPI PSRAM**. (With USB Mode = Hardware CDC the build stops with an error.)
-2. *Sketch → Export Compiled Binary*, or with arduino-cli:
+2. **Use the patched Arduino CLI build script** (plain Arduino IDE export omits the mandatory USB Audio IAD patch and may cause Windows Code 10):
 
 ```
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-knob.ps1
@@ -301,10 +304,29 @@ Settings (mode, Bluetooth pairings) live in NVS and survive updates.
 `knob/face_cat.c` (360×360 RGB565). The eyes are drawn by the firmware (`cat_eye` in `knob.ino`) so they can blink.
 Make it your own cat.
 
+## For developers
+
+Changing the firmware (by hand or with an AI tool)? Start here:
+
+- [docs/code-map.md](docs/code-map.md) — where things are in `knob.ino`, safety rules, NVS keys, the vendor HID
+  protocol, a full add-a-mode checklist, and the traps we already fell into
+- [docs/hardware.md](docs/hardware.md) — every pin including unused parts (audio, mic, microSD), memory budget
+- [docs/release-build.md](docs/release-build.md) — building a .bin to share without your user name or Wi-Fi
+  password inside it
+
 ## Changes
 
 Full history with details and upgrade notes: [CHANGELOG.md](CHANGELOG.md).
 
+- **PC agent 0.7.0** (2026-12-05, firmware unchanged) — going to another app **closes a menu the knob opened** (like a
+  Windows popup menu), Chrome tab switches are no longer missed, the selected slot is a lighter wedge + thicker arc
+  with **colours you pick** (`sel_arc_color` / `sel_fill_color`), and `build_exe.bat` no longer deletes your
+  `config.json` when rebuilding.
+- **1.4.1** — **pairing fix**: another paired computer that kept reconnecting could hold the knob during the pairing
+  window, so the new device never listed it. Now every other host is dropped. Update with the app.bin, no re-pairing.
+- **1.4.0** — **optional now playing**: with a build that turns it on, the idle screen shows the album cover, title and
+  artist from your own server over Wi-Fi ([docs/wifi.md](docs/wifi.md)). The release binaries leave it off and behave
+  like 1.3.2. Update with the app.bin, no re-pairing.
 - **1.3.2** — **one click = one step**: a click that doesn't quite pass the detent springs back and closed the switch
   twice (two Shorts skipped, a jump in Excel). That second pulse is now ignored. Update with the app.bin, no re-pairing.
 - **1.3.0 + PC agent 0.6.0** — **your own mode list and Scroll direction**: reorder and hide modes, reverse Scroll
@@ -338,6 +360,12 @@ Full history with details and upgrade notes: [CHANGELOG.md](CHANGELOG.md).
   battery voltage, RAM log (`l`). NVS now stores the mode kind (1.1.0 settings carry over).
 - **1.1.0** — optional Wi-Fi + HTTP mode.
 - **1.0.0** — first release.
+
+## Write-up (Korean)
+
+How this firmware was made — the wrong pins, the BadUSB question, knob feel, the PC agent and more — is written up as a
+blog series in Korean: [blog.carls-dev.org](https://blog.carls-dev.org/#knob). There is no English version; the code,
+CHANGELOG and docs in this repo are the English reference.
 
 ## License
 

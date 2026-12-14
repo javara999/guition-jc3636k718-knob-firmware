@@ -2,7 +2,7 @@
 
 **3.5mm 출력 안전 기능:** PC 스피커에서 노브의 3.5mm 출력으로 전환하기 전에 노브의 Windows 볼륨을 **최대 25%**로 낮춥니다. 기존 PC 볼륨이 더 낮으면 그 값을 상한으로 적용합니다. 안전 볼륨을 확인하지 못하면 출력 전환을 중단합니다. PC 스피커의 볼륨은 변경하지 않습니다. 에이전트 연결 또는 노브 출력 해제 시에도 안전 볼륨을 미리 적용하며, 전환 후에는 사용자가 자유롭게 볼륨을 조절할 수 있습니다. 펌웨어 변경은 필요 없습니다.
 
-**버전 0.6.0** · [English](README.md)
+**버전 0.7.0** · [English](README.md)
 
 <img src="../docs/screens/agent-in-use.png" width="640" alt="PowerPoint 위에 뜬 원형 메뉴">
 
@@ -116,8 +116,12 @@ python hid_log.py         # 다이얼 사건만 찍기 (키 안 보냄). --list 
 - 무시하는 창 (세트 안 바꿈): 작업 표시줄·바탕화면·시작·검색·Alt+Tab·알림, 캡처 도구, 잠금·UAC 화면, agent 와
   설정 화면. `explorer.exe` 는 파일 탐색기 창만 앱으로 봅니다. 스토어 앱은 `ApplicationFrameHost.exe` 가 아니라
   그 안의 앱으로 봅니다.
-- 고정 메뉴가 떠 있으면 그 자리에서 새 세트로 다시 그립니다. 조절 상태·끌기 중·다이얼로 연 메뉴가 떠 있으면
-  그게 끝날 때까지 기다렸다가 바꿉니다.
+- **메뉴는 연 앱의 것입니다** (0.7.0, Windows 팝업 메뉴와 같게): 다른 앱으로 가면 다이얼로 연 메뉴는 닫힙니다
+  (조절 상태 포함). 고정 메뉴는 조절을 끝내고 그 자리에서 새 세트로 다시 그립니다. 고정 메뉴를 끌고 있을 때만
+  놓을 때까지 기다립니다.
+- 작업 표시줄을 누르면 예전 앞 창 알림이 몇 ms 늦게 올 수 있어, agent 가 매번 지금 앞 창을 Windows 에 다시 묻습니다
+  (0.7.0 — 전에는 다음 앱 전환까지 크롬 탭 바뀜을 놓칠 수 있었음). 그때 `agent.log` 에
+  `foreground event X is stale, now Y`.
 - 앞 창 바뀜은 `SetWinEventHook` 으로 받습니다 (폴링 없음). `agent.log` 에 `[auto] set -> 세트 (exe)`.
 - 어느 세트에도 `apps`·`titles` 가 없으면 자동 전환은 꺼집니다 (0.4.0 설정은 그대로 동작).
 
@@ -142,6 +146,8 @@ build_exe.bat onefile    # dist\desk_agent.exe               (한 파일, 약 10
 ```
 
 - 임시 venv 에 버전을 고정해 설치 → `desk_agent.spec` 으로 빌드 → venv 지움.
+- 다시 빌드해도 `dist\desk_agent` 의 `config.json`·`usage_log.csv`·`agent.log`·`state.json` 은 남습니다
+  (0.7.0 — 전에는 다시 빌드하면 지워졌음).
 - exe 하나가 둘 다 합니다: `desk_agent.exe` = agent (트레이), `desk_agent.exe --settings` = 설정 화면.
 - 쓰는 파일은 **exe 옆 폴더**: `config.json`, `usage_log.csv`, `agent.log`. 그 폴더에 못 쓰면
   (Program Files 등) `%LOCALAPPDATA%\desk_agent`.
@@ -200,6 +206,9 @@ build_exe.bat onefile    # dist\desk_agent.exe               (한 파일, 약 10
 - 설정 화면의 세트마다 **앱 (자동 전환)**·**창 제목에 든 글자** 칸이 있습니다 (쉼표로 여럿).
 - 맨 위: `hotkey` (메뉴 키), `idle_close_s` (닫힘 초), `size_px` (지름, 100% 배율 기준).
 - 맨 위 `language`: `"auto"` (기본) 또는 언어 파일 코드. 아래 참고.
+- 맨 위 `sel_arc_color`·`sel_fill_color` (0.7.0): 고른 칸의 테두리 호 (조절 상태 호도 같은 색) 와 밝힌 부채꼴,
+  `"#RRGGBB"`. 기본 `#0A84FF`·`#1E2C42`. 설정 화면 (**전체**) 에서도 고름. 자주 쓰는 앱 바탕에서 잘 튀는 색으로 —
+  같은 메뉴도 흰 시트 위와 어두운 편집기 위에서 다르게 보입니다.
 - agent 없이 모양 보기: `python draw.py 2` → `preview.png` (2 = 고른 칸 번호, 0부터).
 
 ## 언어

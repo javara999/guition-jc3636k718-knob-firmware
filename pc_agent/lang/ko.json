@@ -41,6 +41,8 @@
     "editor.unsupported_key": "지원 안 하는 키: {code}",
     "editor.idle": "자동 닫힘 (초)",
     "editor.size": "메뉴 크기 (px)",
+    "editor.sel_arc": "선택 칸 호 색",
+    "editor.sel_fill": "선택 칸 바탕 색",
     "editor.hold_ms": "누르는 시간 (ms)",
     "editor.gap_ms": "키 사이 (ms)",
     "editor.hint_timing": "타이밍은 칸 > 세트 > 전체 순으로 가까운 값이 쓰임. 비우면 위의 값을 따름.",
