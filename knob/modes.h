@@ -44,6 +44,14 @@ static const ModeDef MODES[] = {
 };
 static const int N_MODES = sizeof(MODES) / sizeof(MODES[0]);
 
+// Cycle only the configured visible modes (Media is a Scroll subpage).
+static inline int cycle_mode(const uint8_t *order, int count, int current, int direction) {
+  if (count < 2 || (direction != 1 && direction != -1)) return current;
+  for (int i = 0; i < count; ++i)
+    if (order[i] == current) return order[(i + direction + count) % count];
+  return current;
+}
+
 // Volume: key presses per detent
 #define VOL_KEYS_PER_STEP   1
 
@@ -91,7 +99,8 @@ static const int N_MODES = sizeof(MODES) / sizeof(MODES[0]);
 // On Scroll a single tap (axis switch) waits this long first; on Radial the first tap goes to the agent at once
 // (harmless while its menu is closed). Raise it if double taps feel rushed, lower it if the Scroll tap feels slow
 #define DOUBLE_TAP_MS       400
-#define HAP_MODE_JUMP       1           // double-tap mode jump = Strong Click (same feel as a page switch)
+#define HAP_MODE_JUMP       1           // mode jump = Strong Click
+#define MODE_SLIDE_MS       300         // vertical mode transition
 // Media page: one detent = one track; detents within this time after a skip are dropped (no double skips)
 #define MEDIA_SKIP_LOCK_MS  400
 

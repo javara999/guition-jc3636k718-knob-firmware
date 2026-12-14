@@ -102,8 +102,9 @@ knob (e.g. the Waveshare one). Use that board's own pins.
 | **Timer** | set minutes (0–60) | start / pause | LED ring shows remaining time; buzzes when done |
 | **Toy** | click sounds (two kinds, by direction) | stop | flick and let go = spinning top. Sends nothing |
 | **BT** | browse 3 Bluetooth slots | connect / pair | trash icon = forget |
-| **Radial** | events for the [PC agent](pc_agent/) | event (double tap → Scroll) | swipe sideways = switch shortcut set, down = back, up = close. USB or Bluetooth |
+| **Radial** | events for the [PC agent](pc_agent/) | event (double tap → Scroll) | swipe sideways = switch shortcut set. USB or Bluetooth |
 
+- Swipe up/down to cycle the visible modes in configured order (wrap at both ends, 300 ms slide). Scroll enters its first page. Horizontal gestures are unchanged. Leaving Radial closes the PC menu.
 - Long-press the screen → mode list (turn or swipe, tap anywhere to pick). The last mode is remembered.
 - **Double tap** jumps straight between **Scroll** and **Radial** (wherever they are in the list). On Scroll a single
   tap therefore switches the axis 0.4 s late; on Radial the first tap still goes to the agent at once.
@@ -145,7 +146,7 @@ Tested: Windows 11. Other hosts: please report in an issue.
 [`pc_agent/`](pc_agent/) draws a round shortcut menu on the PC (optional; for now it needs Python to run or build — no prebuilt exe yet). In **Radial** mode the knob sends only
 turn / tap / swipe events (a vendor HID report); the agent decides which keys to send from its own `config.json`.
 A slot can also be an **adjust slot** (e.g. zoom): tap it, then every knob step sends its clockwise / counter-clockwise
-keys until you tap, swipe or leave it alone. Swipe down = one step back (adjust → menu → closed), swipe up = close.
+keys until you tap, swipe or leave it alone. Through a12, vertical swipes control the PC menu. From a13, vertical swipes switch knob modes; leaving Radial closes the PC menu.
 The knob name turns grey (`Radial (no agent)`) while the agent is not running. See [pc_agent/README.md](pc_agent/README.md).
 The settings window's **Knob** button reads and writes the knob's own list / direction / colours (firmware 1.3.0+).
 

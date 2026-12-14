@@ -45,7 +45,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.3.2a12"
+#define FW_VERSION "1.3.2a13"
 #define KNOB_WIFI 0             // 1 = Wi-Fi + HTTP mode (needs secrets.h)
 
 #include <lvgl.h>
@@ -197,6 +197,9 @@ static esp_lcd_panel_io_handle_t lcd_io = NULL;   // kept for the sleep-in comma
 static lv_display_t *disp = NULL;
 static lv_obj_t *arc, *icon, *target, *bat_lbl, *mute_btn, *tlabel, *accel_btn, *accel_lbl, *page_dot[2];
 static lv_obj_t *vol_value, *vol_status, *mute_icon;
+static lv_obj_t *mode_page = NULL, *slide_cv = NULL;
+static bool mode_sliding = false;
+static int8_t mode_swipe_req = 0, slide_dir = 1;
 static PcVolumeState pc_volume_usb, pc_volume_ble;
 static bool volume_tap_pending = false;
 static uint32_t volume_tap_at = 0;
@@ -329,13 +332,15 @@ static bool on_trans_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_d
 // top (mode list, cat, Bluetooth overlay) are included. Output only: the frame goes to the serial port, nothing else.
 static uint16_t *shot_buf = NULL;              // LCD_W x LCD_H RGB565 (little-endian), PSRAM, allocated on first use
 static bool shot_on = false;
+static uint16_t *slide_buf = NULL;  // separate PSRAM frame for the outgoing page
+static bool slide_capture = false;
 
-static void shot_copy(const lv_area_t *a, const uint8_t *px) {
+static void frame_copy(uint16_t *buf, const lv_area_t *a, const uint8_t *px) {
   int w = lv_area_get_width(a);
   if (a->x1 < 0 || a->x2 >= LCD_W) return;
   const uint16_t *src = (const uint16_t *)px;
   for (int y = a->y1; y <= a->y2; y++, src += w)
-    if (y >= 0 && y < LCD_H) memcpy(shot_buf + y * LCD_W + a->x1, src, w * 2);
+    if (y >= 0 && y < LCD_H) memcpy(buf + y * LCD_W + a->x1, src, w * 2);
 }
 
 static void shot_take() {
@@ -368,7 +373,8 @@ static void shot_take() {
 }
 
 static void flush_cb(lv_display_t *d, const lv_area_t *a, uint8_t *px) {
-  if (shot_on) shot_copy(a, px);
+  if (shot_on) frame_copy(shot_buf, a, px);
+  if (slide_capture) frame_copy(slide_buf, a, px);
   lv_draw_sw_rgb565_swap(px, lv_area_get_size(a));          // panel wants big-endian RGB565
   esp_lcd_panel_draw_bitmap(panel, a->x1, a->y1, a->x2 + 1, a->y2 + 1, px);
 }
@@ -461,8 +467,8 @@ static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data) {
   static int16_t sw_x0, sw_y0, sw_x1, sw_y1;
   uint16_t x, y;
   if (tp_read(&x, &y)) {
-    if (lcd_off) {
-      // First touch wakes only. Consume the whole gesture until release.
+    if (lcd_off || mode_sliding || mode_swipe_req) {
+      // Wake/transition only. Consume the whole gesture until release.
       touch_swallow = true;
       last_input = millis();
       data->state = LV_INDEV_STATE_RELEASED;
@@ -1754,7 +1760,7 @@ static void menu_open() {
   DLog.println("[mode] menu open");
 }
 
-static void long_cb(lv_event_t *e) { menu_open(); }
+static void long_cb(lv_event_t *e) { if (!mode_sliding && !mode_swipe_req) menu_open(); }
 
 // ---------- BT mode: browse / connect / pair / forget slots, confirm screen ----------
 static void face_show(bool on);
@@ -2014,26 +2020,20 @@ static void page_switch(bool second) {
   DLog.printf("[mode] page %s\n", scroll_media ? "Media" : "Scroll");
 }
 
-// Vertical swipe: Radial only, sent to the agent as an event - the agent decides what it means (back / close).
-// Other modes: nothing
-static void agent_vswipe(int8_t up) {
-  if (MODES[cur_mode].kind != MODE_AGENT || menu || bt_ov) return;
-  bool ok = agent_send(AGENT_EV_SWIPE_V, up);
-  ring_flash(0);
-  haptic_fx(HAP_PAGE, true);
-  DLog.printf("[agent] ev vswipe %+d seq %u %s\n", up, agent_seq, ok ? "sent" : "no usb");
-}
+// Vertical swipes navigate the visible mode list, including Radial.
+static void queue_mode_swipe(int8_t direction);
 
 static void scr_gesture_cb(lv_event_t *e) {
   volume_tap_cancel();
-  // A swipe is never a tap: without this LVGL still sends SHORT_CLICKED on release, and the new page's
-  // tap action would fire right after the page switch
-  lv_indev_wait_release(lv_indev_active());
-  lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_active());
+  lv_indev_t *in = lv_indev_active();
+  if (!in) return;
+  lv_dir_t d = lv_indev_get_gesture_dir(in);
+  lv_indev_wait_release(in);                  // never interpret a swipe as a tap
+  if (mode_sliding || mode_swipe_req) return;
   if (d == LV_DIR_LEFT) page_switch(true);
   else if (d == LV_DIR_RIGHT) page_switch(false);
-  else if (d == LV_DIR_TOP) agent_vswipe(1);
-  else if (d == LV_DIR_BOTTOM) agent_vswipe(-1);
+  else if (d == LV_DIR_TOP) queue_mode_swipe(1);
+  else if (d == LV_DIR_BOTTOM) queue_mode_swipe(-1);
 }
 
 // ---------- Double tap: Scroll (first page) <-> Radial ----------
@@ -2066,6 +2066,96 @@ static bool dtap_second() {
   dtap_mode = cur_mode;
   return second;
 }
+static void queue_mode_swipe(int8_t direction) {
+  touch_swallow = true;
+  if (menu || bt_ov || bt_pair_slot >= 0 || face_on || lcd_off ||
+      mode_sliding || mode_swipe_req) return;
+  volume_tap_cancel();
+  dtap_t = 0;
+  dtap_mode = -1;
+  if (dtap_timer) { lv_timer_delete(dtap_timer); dtap_timer = NULL; }
+  last_input = millis();
+  lcd_activity();
+  mode_swipe_req = direction;                 // defer redraw until outside LVGL's input callback
+}
+
+static void mode_slide_frame(void *obj, int32_t progress) {
+  lv_obj_set_y((lv_obj_t *)obj, slide_dir * (LCD_H - progress));
+  if (slide_cv && !lv_obj_has_flag(slide_cv, LV_OBJ_FLAG_HIDDEN))
+    lv_obj_set_y(slide_cv, -slide_dir * progress);
+}
+
+static void mode_slide_done(lv_anim_t *a) {
+  lv_obj_set_y(mode_page, 0);
+  if (slide_cv) lv_obj_add_flag(slide_cv, LV_OBJ_FLAG_HIDDEN);
+  mode_sliding = false;
+}
+
+static bool capture_mode_page() {
+  if (!slide_buf)
+    slide_buf = (uint16_t *)heap_caps_malloc(LCD_W * LCD_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!slide_buf || !disp) return false;
+  if (!slide_cv) {
+    slide_cv = lv_canvas_create(lv_screen_active());
+    if (!slide_cv) return false;
+    lv_canvas_set_buffer(slide_cv, slide_buf, LCD_W, LCD_H, LV_COLOR_FORMAT_RGB565);
+    lv_obj_remove_flag(slide_cv, LV_OBJ_FLAG_CLICKABLE); lv_obj_remove_flag(slide_cv, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(slide_cv, LV_OBJ_FLAG_HIDDEN);
+  }
+  lv_obj_add_flag(slide_cv, LV_OBJ_FLAG_HIDDEN);
+  memset(slide_buf, 0, LCD_W * LCD_H * 2);
+  slide_capture = true;
+  lv_obj_invalidate(lv_screen_active());
+  lv_refr_now(disp);
+  slide_capture = false;
+  lv_obj_set_pos(slide_cv, 0, 0);
+  lv_obj_move_foreground(slide_cv);
+  lv_obj_invalidate(slide_cv);
+  return true;
+}
+
+static void mode_swipe_tick() {
+  int8_t direction = mode_swipe_req;
+  if (!direction) return;
+  mode_swipe_req = 0;
+  if (menu || bt_ov || bt_pair_slot >= 0 || face_on || lcd_off || mode_sliding) return;
+  int next = cycle_mode(mode_order, n_visible, cur_mode, direction);
+  if (next == cur_mode) return;
+  const char *from = MODES[cur_mode].name;
+  mode_sliding = true;
+  slide_dir = direction;
+  bool captured = capture_mode_page();
+  if (MODES[cur_mode].kind == MODE_AGENT)
+    agent_send(AGENT_EV_SWIPE_V, 1);            // close/unpin the PC menu when leaving Radial
+  browser_manual_mode();
+  cur_mode = next;
+  if (MODES[cur_mode].kind == MODE_SCROLL && scroll_media) {
+    scroll_media = false;                      // Media remains a horizontal subpage
+    prefs.putBool("scr_media", false);
+  }
+  save_mode();
+  apply_mode();
+  if (cur_kind() == MODE_TIMER) timer_show();
+  last_input = millis();
+  lcd_activity();
+  led_flash();
+  haptic_fx(HAP_MODE_JUMP, true);
+  DLog.printf("[mode] swipe %s %s -> %s\n", direction > 0 ? "up" : "down", from, MODES[cur_mode].name);
+
+  // If PSRAM allocation fails, animate only the incoming page.
+  lv_obj_set_y(mode_page, slide_dir * LCD_H);
+  if (captured) lv_obj_remove_flag(slide_cv, LV_OBJ_FLAG_HIDDEN);
+  lv_anim_t a;
+  lv_anim_init(&a);
+  lv_anim_set_var(&a, mode_page);
+  lv_anim_set_exec_cb(&a, mode_slide_frame);
+  lv_anim_set_values(&a, 0, LCD_H);
+  lv_anim_set_duration(&a, MODE_SLIDE_MS);
+  lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+  lv_anim_set_completed_cb(&a, mode_slide_done);
+  if (!lv_anim_start(&a)) mode_slide_done(NULL);
+}
+
 static void scroll_axis_toggle() {
   scroll_h = !scroll_h;
   save_mode();
@@ -2083,7 +2173,7 @@ static void browser_scroll_tick() {
   const bool matched = usb_live() && pc_volume_usb.browser_scroll &&
       (uint32_t)(millis() - pc_volume_usb.stamp) < PC_VOLUME_TIMEOUT_MS;
   if (!matched) browser_manual = false;
-  if (menu || bt_ov || timer_st != T_IDLE ||
+  if (menu || bt_ov || mode_sliding || mode_swipe_req || timer_st != T_IDLE ||
       (uint32_t)(millis() - last_input) < 350U) return;
   const int scroll = mode_index(MODE_SCROLL);
   if (browser_override && (!matched || scroll < 0)) {
@@ -2141,6 +2231,7 @@ static void volume_tap_tick() {
 
 // Screen tap (SHORT_CLICKED - not sent after a long press). The haptic tick comes from touch_read_cb on landing
 static void tap_cb(lv_event_t *e) {
+  if (mode_sliding || mode_swipe_req) return;
   {
     ModeKind k = MODES[cur_mode].kind;          // volume / scroll pages only (list, Timer, Toy, BT: tap right after turning is normal)
     if ((k == MODE_PC_VOLUME || k == MODE_SCROLL) && tap_during_knob("screen")) return;
@@ -2622,9 +2713,18 @@ static void ui_build() {
   lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
   lv_obj_add_event_cb(scr, tap_cb, LV_EVENT_SHORT_CLICKED, NULL);
   lv_obj_add_event_cb(scr, long_cb, LV_EVENT_LONG_PRESSED, NULL);
-  lv_obj_add_event_cb(scr, scr_gesture_cb, LV_EVENT_GESTURE, NULL);   // page swipe
+  lv_obj_add_event_cb(scr, scr_gesture_cb, LV_EVENT_GESTURE, NULL);   // page / mode swipe
+  lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+  mode_page = lv_obj_create(scr);
+  lv_obj_remove_style_all(mode_page);
+  lv_obj_set_size(mode_page, LCD_W, LCD_H);
+  lv_obj_set_pos(mode_page, 0, 0);
+  lv_obj_set_style_bg_color(mode_page, lv_color_black(), 0);
+  lv_obj_set_style_bg_opa(mode_page, LV_OPA_COVER, 0);
+  lv_obj_remove_flag(mode_page, LV_OBJ_FLAG_CLICKABLE); lv_obj_remove_flag(mode_page, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_flag(mode_page, LV_OBJ_FLAG_GESTURE_BUBBLE);
 
-  arc = lv_arc_create(scr);
+  arc = lv_arc_create(mode_page);
   lv_obj_set_size(arc, 330, 330);
   lv_obj_center(arc);
   lv_arc_set_rotation(arc, 135);
@@ -2639,11 +2739,11 @@ static void ui_build() {
   lv_obj_set_style_arc_opa(arc, LV_OPA_TRANSP, LV_PART_INDICATOR);
 
   // Current mode name - always visible, so you never turn the wrong thing
-  target = lv_label_create(scr);
+  target = lv_label_create(mode_page);
   lv_obj_set_style_text_font(target, &lv_font_montserrat_24, 0);
   lv_obj_align(target, LV_ALIGN_CENTER, 0, -70);
 
-  icon = lv_label_create(scr);
+  icon = lv_label_create(mode_page);
   lv_obj_set_style_text_font(icon, &lv_font_montserrat_24, 0);
   lv_obj_set_style_text_color(icon, lv_color_white(), 0);
   lv_obj_set_style_transform_scale(icon, 512, 0);        // 2x
@@ -2654,11 +2754,12 @@ static void ui_build() {
   lv_obj_set_style_transform_pivot_y(icon, lv_obj_get_height(icon) / 2, 0);
 
   // Mute: speaker icon at the bottom (finger-sized hit area)
-  mute_btn = lv_obj_create(scr);
+  mute_btn = lv_obj_create(mode_page);
   lv_obj_remove_style_all(mute_btn);
   lv_obj_set_size(mute_btn, 90, 70);
   lv_obj_align(mute_btn, LV_ALIGN_CENTER, 0, 95);
   lv_obj_add_flag(mute_btn, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_remove_flag(mute_btn, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_event_cb(mute_btn, mute_cb, LV_EVENT_SHORT_CLICKED, NULL);
   lv_obj_add_event_cb(mute_btn, long_cb, LV_EVENT_LONG_PRESSED, NULL);
   lv_obj_t *mi = mute_icon = lv_label_create(mute_btn);
@@ -2669,7 +2770,7 @@ static void ui_build() {
 
   // Page dots (Scroll mode) - above the mode name
   for (int i = 0; i < 2; i++) {
-    page_dot[i] = lv_obj_create(scr);
+    page_dot[i] = lv_obj_create(mode_page);
     lv_obj_remove_style_all(page_dot[i]);
     lv_obj_set_size(page_dot[i], 8, 8);
     lv_obj_set_style_radius(page_dot[i], LV_RADIUS_CIRCLE, 0);
@@ -2680,11 +2781,12 @@ static void ui_build() {
   }
 
   // Scroll acceleration on/off: in the mute button's place (scroll page only)
-  accel_btn = lv_obj_create(scr);
+  accel_btn = lv_obj_create(mode_page);
   lv_obj_remove_style_all(accel_btn);
   lv_obj_set_size(accel_btn, 110, 70);
   lv_obj_align(accel_btn, LV_ALIGN_CENTER, 0, 95);
   lv_obj_add_flag(accel_btn, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_remove_flag(accel_btn, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_flag(accel_btn, LV_OBJ_FLAG_HIDDEN);
   lv_obj_add_event_cb(accel_btn, accel_cb, LV_EVENT_SHORT_CLICKED, NULL);
   lv_obj_add_event_cb(accel_btn, long_cb, LV_EVENT_LONG_PRESSED, NULL);
@@ -2693,11 +2795,12 @@ static void ui_build() {
   lv_label_set_text(accel_lbl, "accel");
   lv_obj_center(accel_lbl);
   // Direction button (1.3.0): right of accel (accel moves left while it shows). Label = where clockwise goes
-  dir_btn = lv_obj_create(scr);
+  dir_btn = lv_obj_create(mode_page);
   lv_obj_remove_style_all(dir_btn);
   lv_obj_set_size(dir_btn, 90, 70);
   lv_obj_align(dir_btn, LV_ALIGN_CENTER, 50, 95);
   lv_obj_add_flag(dir_btn, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_remove_flag(dir_btn, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_flag(dir_btn, LV_OBJ_FLAG_HIDDEN);
   lv_obj_add_event_cb(dir_btn, dir_cb, LV_EVENT_SHORT_CLICKED, NULL);
   lv_obj_add_event_cb(dir_btn, long_cb, LV_EVENT_LONG_PRESSED, NULL);
@@ -2707,16 +2810,17 @@ static void ui_build() {
   lv_obj_center(dir_lbl);
 
   // BT mode: slot status line (below the icon), forget button (mute button's place, paired slots only)
-  bt_status = lv_label_create(scr);
+  bt_status = lv_label_create(mode_page);
   lv_obj_set_style_text_color(bt_status, lv_color_hex(0x9a9a9a), 0);
   lv_obj_set_style_text_align(bt_status, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_align(bt_status, LV_ALIGN_CENTER, 0, 48);
   lv_obj_add_flag(bt_status, LV_OBJ_FLAG_HIDDEN);
-  forget_btn = lv_obj_create(scr);
+  forget_btn = lv_obj_create(mode_page);
   lv_obj_remove_style_all(forget_btn);
   lv_obj_set_size(forget_btn, 90, 60);
   lv_obj_align(forget_btn, LV_ALIGN_CENTER, 0, 100);
   lv_obj_add_flag(forget_btn, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_remove_flag(forget_btn, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_event_cb(forget_btn, forget_cb, LV_EVENT_SHORT_CLICKED, NULL);
   lv_obj_add_event_cb(forget_btn, long_cb, LV_EVENT_LONG_PRESSED, NULL);
   lv_obj_t *fi = lv_label_create(forget_btn);
@@ -2727,26 +2831,26 @@ static void ui_build() {
   lv_obj_add_flag(forget_btn, LV_OBJ_FLAG_HIDDEN);
 
   // Bottom = one battery symbol (the screen is small: version and voltage are under the mode list)
-  bat_lbl = lv_label_create(scr);
+  bat_lbl = lv_label_create(mode_page);
   lv_obj_set_style_text_color(bat_lbl, lv_color_hex(0x3a3a3a), 0);
   lv_obj_align(bat_lbl, LV_ALIGN_CENTER, 0, 140);
   lv_label_set_text(bat_lbl, "");
   info_refresh();
 
   // Timer remaining time (timer mode only) - large digit font (digits and ':' only)
-  tlabel = lv_label_create(scr);
+  tlabel = lv_label_create(mode_page);
   lv_obj_set_style_text_font(tlabel, &font_clock80, 0);
   lv_obj_set_style_text_color(tlabel, lv_color_white(), 0);
   lv_obj_align(tlabel, LV_ALIGN_CENTER, 0, 5);
   lv_obj_add_flag(tlabel, LV_OBJ_FLAG_HIDDEN);
   lv_label_set_text(tlabel, "00:00");
 
-  vol_value = lv_label_create(scr);
+  vol_value = lv_label_create(mode_page);
   lv_obj_set_style_text_font(vol_value, &font_clock80, 0);
   lv_obj_set_style_text_color(vol_value, lv_color_white(), 0);
   lv_obj_align(vol_value, LV_ALIGN_CENTER, 0, -8);
   lv_obj_add_flag(vol_value, LV_OBJ_FLAG_HIDDEN);
-  vol_status = lv_label_create(scr);
+  vol_status = lv_label_create(mode_page);
   lv_obj_set_style_text_font(vol_status, &lv_font_montserrat_24, 0);
   lv_obj_set_style_text_color(vol_status, lv_color_hex(0x909090), 0);
   lv_obj_align(vol_status, LV_ALIGN_CENTER, 0, 53);
@@ -2997,6 +3101,7 @@ void setup() {
 
 void loop() {
   audio_poll(usb_live());
+  mode_swipe_tick();
   static uint8_t log_r = 0;
   static uint32_t log_prev_t = 0;
   bool toy_now = !menu && cur_kind() == MODE_TOY;
@@ -3026,7 +3131,7 @@ void loop() {
   static int32_t used_steps = 0;
   int32_t ks = knob_steps;
   int32_t steps = ks - used_steps;
-  if (steps != 0 && (face_on || lcd_off)) {    // first detent only wakes the screen
+  if (steps != 0 && (face_on || lcd_off || mode_sliding || mode_swipe_req)) { // wake / transition only
     used_steps = ks;
     face_show(false);
     last_input = millis();

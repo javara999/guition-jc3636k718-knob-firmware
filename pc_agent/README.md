@@ -1,5 +1,7 @@
 # PC agent — radial menu for the knob (Windows)
 
+Firmware a13 and later: vertical swipes switch knob modes; leaving Radial closes the PC menu. The vertical-swipe controls below apply to legacy firmware through a12.
+
 **Version 0.6.0** · [한국어](README.ko.md)
 
 <img src="../docs/screens/agent-in-use.png" width="640" alt="radial menu over PowerPoint">
