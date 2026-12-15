@@ -104,7 +104,8 @@ static inline int cycle_mode(const uint8_t *order, int count, int current, int d
 #define MODE_ROTATE_MS      420         // single-pass disc rotation, faster 16 ms refresh
 #define MODE_ROTATE_ANGLE   600         // 60 degrees, in LVGL tenths of a degree
 #define MODE_RADAR_MS       480         // clockwise/counterclockwise radial sweep
-#define MODE_IRIS_MS        380         // circular wipe expanding / contracting
+#define MODE_IRIS_MS        520         // more evenly spaced intermediate frames
+#define MODE_IRIS_FRAME_MS  12          // temporary iris-only refresh interval
 enum ModeAnimation : uint8_t {
   MODE_ANIM_OFF=0, MODE_ANIM_SLIDE=1, MODE_ANIM_ROTATE=2,
   MODE_ANIM_FLIP=3, MODE_ANIM_RADAR=4, MODE_ANIM_IRIS=5

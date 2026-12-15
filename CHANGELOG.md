@@ -9,6 +9,17 @@ and were never published. Their changes are included in the next published versi
 
 ---
 
+## 1.4.2a4 — 2026-12-15 (smoother iris)
+
+- Increase iris duration from 380 ms to 520 ms and its temporary refresh interval from 16 ms to 12 ms. Other animations retain their timing.
+- Use a linear radius progression instead of ease-in/out so middle frames advance in smaller, even increments.
+- Use scanline span composition: RGB565 bulk copies inside the circle and alpha blending only near the narrow circular boundary, replacing whole-frame per-pixel distance tests.
+- Record the iris frame count, mean/peak composition cost and maximum frame interval in the circular log. Preserve NVS settings, USB Audio IAD and 3.5 mm volume safety.
+
+**한국어:** 아이리스 전환 중간 프레임을 늘리고 움직임을 균등화했습니다. 화면 전체 검사 대신 원형 경계 부분만 합성해 부하를 줄였습니다.
+
+---
+
 ## 1.4.2a3 — 2026-12-15 (radar sweep and iris animations)
 
 - Add radar sweep transition (clockwise for swipe up, counterclockwise for swipe down). Cache an 8-bit angle table in PSRAM for fast per-frame rendering.

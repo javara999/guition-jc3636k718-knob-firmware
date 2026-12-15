@@ -49,7 +49,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.4.2a3"
+#define FW_VERSION "1.4.2a4"
 #define KNOB_WIFI 0             // 1 = Wi-Fi (needs secrets.h): HTTP mode if HTTP_URL is set, now-playing source if NP_BASE_URL is set
 #define KNOB_NOW_PLAYING 0      // 1 = now-playing screen (album cover + title, Korean font). Source: KNOB_WIFI 1 + NP_BASE_URL
 
@@ -389,6 +389,9 @@ static bool capture_only = false;
 static uint32_t rotate_render_us = 0, rotate_peak_us = 0, rotate_start_ms = 0;
 static uint16_t rotate_frame_count = 0;
 static int32_t rotate_last_progress = -1;
+static uint32_t iris_compose_us = 0, iris_peak_us = 0, iris_start_ms = 0;
+static uint32_t iris_last_tick_us = 0, iris_max_gap_us = 0;
+static uint16_t iris_frame_count = 0;
 
 static void frame_copy(uint16_t *buf, const lv_area_t *a, const uint8_t *px) {
   int w = lv_area_get_width(a);
@@ -2478,8 +2481,12 @@ static void radar_frame(int32_t progress) {
 // Upward swipe: new page opens from the center. Downward swipe: new page
 // replaces the old one from the circumference inward. Compare squared radii
 // using integer additions per pixel (no per-pixel sqrt or trig).
+// Scanline iris: copy the outside frame once and update only the
+// aperture interior and the 6px soft boundary. Bulk memory operations
+// replace 129,600 per-pixel distance tests from the earlier renderer.
 static void iris_frame(int32_t progress) {
   if (!flip_buf || !flip_cv || !slide_buf || !rotate_buf) return;
+  const uint32_t start_us = micros();
   const int n = LCD_W * LCD_H;
   if (progress <= 0 || progress >= LCD_H) {
     memcpy(flip_buf, progress <= 0 ? slide_buf : rotate_buf, n * sizeof(uint16_t));
@@ -2491,29 +2498,54 @@ static void iris_frame(int32_t progress) {
     const int outer = radius + 3;
     const int inner2 = inner * inner;
     const int outer2 = outer * outer;
-    const int range2 = outer2 - inner2;
+    const int blend_span2 = outer2 - inner2;
     const int cx = LCD_W / 2, cy = LCD_H / 2;
+    const uint16_t *inside = expand ? rotate_buf : slide_buf;
+    const uint16_t *outside = expand ? slide_buf : rotate_buf;
+
+    memcpy(flip_buf, outside, n * sizeof(uint16_t));
     for (int y = 0; y < LCD_H; ++y) {
       const int dy = y - cy;
       const int dy2 = dy * dy;
-      int dx = -cx, dx2 = cx * cx;
+      if (dy2 > outer2) continue;
+      const int xo = (int)sqrtf((float)(outer2 - dy2));
+      const int xi = dy2 <= inner2 ? (int)sqrtf((float)(inner2 - dy2)) : -1;
+      const int outer_l = max(0, cx - xo);
+      const int outer_r = min(LCD_W, cx + xo + 1);
+      const int inner_l = xi >= 0 ? max(0, cx - xi) : cx;
+      const int inner_r = xi >= 0 ? min(LCD_W, cx + xi + 1) : cx;
       const int row = y * LCD_W;
-      for (int x = 0; x < LCD_W; ++x) {
-        const int dist2 = dx2 + dy2;
-        if (dist2 <= inner2) flip_buf[row + x] = expand ? rotate_buf[row + x] : slide_buf[row + x];
-        else if (dist2 >= outer2) flip_buf[row + x] = expand ? slide_buf[row + x] : rotate_buf[row + x];
-        else {
-          uint32_t opacity = (uint32_t)(outer2 - dist2) * 256 / range2;
-          if (!expand) opacity = 256 - opacity;
-          flip_buf[row + x] = transition_mix565(slide_buf[row + x], rotate_buf[row + x], opacity);
-        }
-        dx2 += 2 * dx + 1;
-        ++dx;
+      if (inner_r > inner_l)
+        memcpy(flip_buf + row + inner_l, inside + row + inner_l,
+               (inner_r - inner_l) * sizeof(uint16_t));
+
+      for (int x = outer_l; x < inner_l; ++x) {
+        const int dist2 = (x - cx) * (x - cx) + dy2;
+        const uint32_t opa = expand
+            ? (uint32_t)(outer2 - dist2) * 256 / blend_span2
+            : (uint32_t)(dist2 - inner2) * 256 / blend_span2;
+        flip_buf[row + x] = transition_mix565(slide_buf[row + x], rotate_buf[row + x], opa);
+      }
+      for (int x = inner_r; x < outer_r; ++x) {
+        const int dist2 = (x - cx) * (x - cx) + dy2;
+        const uint32_t opa = expand
+            ? (uint32_t)(outer2 - dist2) * 256 / blend_span2
+            : (uint32_t)(dist2 - inner2) * 256 / blend_span2;
+        flip_buf[row + x] = transition_mix565(slide_buf[row + x], rotate_buf[row + x], opa);
       }
     }
   }
   lv_image_cache_drop(lv_image_get_src(flip_cv));
   lv_obj_invalidate(flip_cv);
+  const uint32_t elapsed_us = micros() - start_us;
+  iris_compose_us += elapsed_us;
+  if (elapsed_us > iris_peak_us) iris_peak_us = elapsed_us;
+  if (iris_last_tick_us) {
+    const uint32_t gap_us = start_us - iris_last_tick_us;
+    if (gap_us > iris_max_gap_us) iris_max_gap_us = gap_us;
+  }
+  iris_last_tick_us = start_us;
+  ++iris_frame_count;
 }
 
 // Draw one RGB565 canvas instead of asking LVGL to rotate and alpha-blend two
@@ -2603,6 +2635,13 @@ static void mode_slide_done(lv_anim_t *a) {
       active_animation == MODE_ANIM_IRIS) {
     if (lv_anim_get_timer()) lv_timer_set_period(lv_anim_get_timer(), LV_DEF_REFR_PERIOD);
     if (disp) lv_timer_set_period(lv_display_get_refr_timer(disp), LV_DEF_REFR_PERIOD);
+  }
+  if (active_animation == MODE_ANIM_IRIS) {
+    const uint32_t elapsed = millis() - iris_start_ms;
+    DLog.printf("[iris] %u frames / %lums, compose avg %luus peak %luus, max frame gap %luus\n",
+                iris_frame_count, (unsigned long)elapsed,
+                (unsigned long)(iris_frame_count ? iris_compose_us / iris_frame_count : 0),
+                (unsigned long)iris_peak_us, (unsigned long)iris_max_gap_us);
   }
   if (active_animation == MODE_ANIM_ROTATE) {
     const uint32_t elapsed = millis() - rotate_start_ms;
@@ -2713,12 +2752,17 @@ static void mode_swipe_tick() {
       rotate_frame_count = 0;
       rotate_last_progress = -1;
       rotate_start_ms = millis();
+    } else if (active_animation == MODE_ANIM_IRIS) {
+      iris_compose_us = iris_peak_us = iris_max_gap_us = iris_last_tick_us = 0;
+      iris_frame_count = 0;
+      iris_start_ms = millis();
     }
     mode_slide_frame(mode_page, 0);
     lv_obj_remove_flag(flip_cv, LV_OBJ_FLAG_HIDDEN);
-    // Raise refresh to 16 ms only for the optimized raster transitions.
-    if (lv_anim_get_timer()) lv_timer_set_period(lv_anim_get_timer(), 16);
-    if (disp) lv_timer_set_period(lv_display_get_refr_timer(disp), 16);
+    // Iris uses denser 12 ms ticks; other raster effects retain 16 ms.
+    const uint32_t period = active_animation == MODE_ANIM_IRIS ? MODE_IRIS_FRAME_MS : 16;
+    if (lv_anim_get_timer()) lv_timer_set_period(lv_anim_get_timer(), period);
+    if (disp) lv_timer_set_period(lv_display_get_refr_timer(disp), period);
   } else {
     // Low-memory fallback: slide the live incoming page, optionally with the old snapshot.
     lv_obj_set_y(mode_page, slide_dir * LCD_H);
@@ -2736,7 +2780,9 @@ static void mode_swipe_tick() {
                           active_animation == MODE_ANIM_ROTATE ? MODE_ROTATE_MS :
                           active_animation == MODE_ANIM_RADAR ? MODE_RADAR_MS :
                           active_animation == MODE_ANIM_IRIS ? MODE_IRIS_MS : MODE_SLIDE_MS);
-  lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+  // Uniform radius increments prevent the middle from skipping visually.
+  lv_anim_set_path_cb(&a, active_animation == MODE_ANIM_IRIS ?
+                          lv_anim_path_linear : lv_anim_path_ease_in_out);
   lv_anim_set_completed_cb(&a, mode_slide_done);
   if (!lv_anim_start(&a)) mode_slide_done(NULL);
 }
