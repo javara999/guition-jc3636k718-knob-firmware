@@ -9,6 +9,18 @@ and were never published. Their changes are included in the next published versi
 
 ---
 
+## 1.4.2a2 — 2026-12-15 (smooth rotating-disc transition)
+
+- Replace two simultaneous LVGL software-rotated 360x360 PSRAM canvases with one fixed-point RGB565 compositing canvas.
+- Shorter overlap means most frames sample only one image; preserve rotating-disc appearance and swipe direction.
+- During rotation, raise the LVGL animation/display timer from 33 ms to 16 ms; automatically restore 33 ms afterward.
+- Extend rotation time from 360 to 420 ms and log frames, mean composition time and peak composition time once per transition.
+- Preserve other animation modes, USB Audio IAD fix and 3.5 mm safe-output behavior.
+
+**한국어:** 원판 회전 중 두 화면을 동시에 변환하는 방식 대신 단일 RGB565 합성 프레임을 사용하고 회전 중에만 갱신 주기를 16ms로 높여 끊김을 줄였습니다.
+
+---
+
 ## 1.4.2a1 — 2026-12-14 (GitHub / Gitea integration)
 
 - Merge the GitHub 1.4.1 branch (optional now-playing display, Bluetooth pairing fixes, PC-agent 0.7.0 updates, documentation) with the Gitea development branch (USB Audio Class 1, hardware volume control, 3.5 mm safety cap, radial gesture and animation options, 5-minute display idle timeout).

@@ -49,7 +49,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.4.2a1"
+#define FW_VERSION "1.4.2a2"
 #define KNOB_WIFI 0             // 1 = Wi-Fi (needs secrets.h): HTTP mode if HTTP_URL is set, now-playing source if NP_BASE_URL is set
 #define KNOB_NOW_PLAYING 0      // 1 = now-playing screen (album cover + title, Korean font). Source: KNOB_WIFI 1 + NP_BASE_URL
 
@@ -382,9 +382,12 @@ static bool shot_on = false;
 static uint16_t *slide_buf = NULL;  // separate PSRAM frame for the outgoing page
 static uint16_t *rotate_buf = NULL;  // incoming page, PSRAM only
 static uint16_t *flip_buf = NULL;
-static lv_obj_t *flip_cv = NULL;
+static lv_obj_t *flip_cv = NULL;  // shared output canvas for flip and optimized disc rotation
 static uint16_t *transition_capture = NULL;
 static bool capture_only = false;
+static uint32_t rotate_render_us = 0, rotate_peak_us = 0, rotate_start_ms = 0;
+static uint16_t rotate_frame_count = 0;
+static int32_t rotate_last_progress = -1;
 
 static void frame_copy(uint16_t *buf, const lv_area_t *a, const uint8_t *px) {
   int w = lv_area_get_width(a);
@@ -2413,24 +2416,90 @@ static void flip_frame(int32_t progress) {
   lv_obj_invalidate(flip_cv);
 }
 
+// Draw one RGB565 canvas instead of asking LVGL to rotate and alpha-blend two
+// full-size PSRAM canvases. Inverse mapping uses 16.16 fixed-point steps.
+static inline uint16_t rotate_sample565(const uint16_t *src, int32_t u, int32_t v) {
+  const int32_t x = (u + 0x8000) >> 16;
+  const int32_t y = (v + 0x8000) >> 16;
+  return ((uint32_t)x < LCD_W && (uint32_t)y < LCD_H) ? src[y * LCD_W + x] : 0;
+}
+
+static void rotate_fast_frame(int32_t progress) {
+  if (!flip_buf || !flip_cv || !slide_buf || !rotate_buf || progress == rotate_last_progress) return;
+  rotate_last_progress = progress;
+  const uint32_t t0 = micros();
+  const int32_t turn = slide_dir * MODE_ROTATE_ANGLE;
+  const float factor = 0.001745329252f;
+  const float old_angle = turn * (float)progress / LCD_H * factor;
+  const float new_angle = turn * (float)(progress - LCD_H) / LCD_H * factor;
+  const int32_t oc = (int32_t)lroundf(cosf(old_angle) * 65536.0f);
+  const int32_t os = (int32_t)lroundf(sinf(old_angle) * 65536.0f);
+  const int32_t nc = (int32_t)lroundf(cosf(new_angle) * 65536.0f);
+  const int32_t ns = (int32_t)lroundf(sinf(new_angle) * 65536.0f);
+  int32_t new_opa = (progress - LCD_H / 4) * 256 / (LCD_H / 2);
+  if (new_opa < 0) new_opa = 0;
+  if (new_opa > 256) new_opa = 256;
+  const int32_t old_opa = 256 - new_opa;
+  const int32_t cx = LCD_W / 2, cy = LCD_H / 2;
+  if (progress == 0 || progress == LCD_H) {
+    memcpy(flip_buf, progress == 0 ? slide_buf : rotate_buf, LCD_W * LCD_H * 2);
+  } else {
+    for (int y = 0; y < LCD_H; ++y) {
+      const int32_t dy = y - cy;
+      int32_t ou = (cx << 16) - cx * oc + dy * os;
+      int32_t ov = (cy << 16) + cx * os + dy * oc;
+      int32_t nu = (cx << 16) - cx * nc + dy * ns;
+      int32_t nv = (cy << 16) + cx * ns + dy * nc;
+      uint16_t *dst = flip_buf + y * LCD_W;
+      if (new_opa == 0) {
+        for (int x = 0; x < LCD_W; ++x, ou += oc, ov -= os)
+          dst[x] = rotate_sample565(slide_buf, ou, ov);
+      } else if (new_opa == 256) {
+        for (int x = 0; x < LCD_W; ++x, nu += nc, nv -= ns)
+          dst[x] = rotate_sample565(rotate_buf, nu, nv);
+      } else {
+        for (int x = 0; x < LCD_W; ++x, ou += oc, ov -= os, nu += nc, nv -= ns) {
+          const uint32_t a = rotate_sample565(slide_buf, ou, ov);
+          const uint32_t b = rotate_sample565(rotate_buf, nu, nv);
+          const uint32_t rb = (((a & 0xf81fu) * old_opa + (b & 0xf81fu) * new_opa) >> 8) & 0xf81fu;
+          const uint32_t g = (((a & 0x07e0u) * old_opa + (b & 0x07e0u) * new_opa) >> 8) & 0x07e0u;
+          dst[x] = (uint16_t)(rb | g);
+        }
+      }
+    }
+  }
+  lv_image_cache_drop(lv_image_get_src(flip_cv));
+  lv_obj_invalidate(flip_cv);
+  const uint32_t cost = micros() - t0;
+  rotate_render_us += cost;
+  if (cost > rotate_peak_us) rotate_peak_us = cost;
+  rotate_frame_count++;
+}
+
 static void mode_slide_frame(void *obj, int32_t progress) {
   if (active_animation == MODE_ANIM_FLIP) {
     flip_frame(progress);
     return;
   }
   if (active_animation == MODE_ANIM_ROTATE) {
-    const int32_t turn = slide_dir * MODE_ROTATE_ANGLE;
-    lv_image_set_rotation(slide_cv, turn * progress / LCD_H);
-    lv_image_set_rotation(rotate_cv, turn * (progress - LCD_H) / LCD_H);
-    lv_obj_set_style_image_opa(slide_cv, (LCD_H - progress) * 255 / LCD_H, 0);
-  } else {
-    lv_obj_set_y((lv_obj_t *)obj, slide_dir * (LCD_H - progress));
-    if (slide_cv && !lv_obj_has_flag(slide_cv, LV_OBJ_FLAG_HIDDEN))
-      lv_obj_set_y(slide_cv, -slide_dir * progress);
+    rotate_fast_frame(progress);
+    return;
   }
+  lv_obj_set_y((lv_obj_t *)obj, slide_dir * (LCD_H - progress));
+  if (slide_cv && !lv_obj_has_flag(slide_cv, LV_OBJ_FLAG_HIDDEN))
+    lv_obj_set_y(slide_cv, -slide_dir * progress);
 }
 
 static void mode_slide_done(lv_anim_t *a) {
+  if (active_animation == MODE_ANIM_ROTATE) {
+    if (lv_anim_get_timer()) lv_timer_set_period(lv_anim_get_timer(), LV_DEF_REFR_PERIOD);
+    if (disp) lv_timer_set_period(lv_display_get_refr_timer(disp), LV_DEF_REFR_PERIOD);
+    const uint32_t elapsed = millis() - rotate_start_ms;
+    DLog.printf("[rotate] %u frames / %lums, compose avg %luus peak %luus\n",
+                rotate_frame_count, (unsigned long)elapsed,
+                (unsigned long)(rotate_frame_count ? rotate_render_us / rotate_frame_count : 0),
+                (unsigned long)rotate_peak_us);
+  }
   if (slide_cv) lv_obj_add_flag(slide_cv, LV_OBJ_FLAG_HIDDEN);
   if (rotate_cv) lv_obj_add_flag(rotate_cv, LV_OBJ_FLAG_HIDDEN);
   if (flip_cv) lv_obj_add_flag(flip_cv, LV_OBJ_FLAG_HIDDEN);
@@ -2490,7 +2559,8 @@ static void mode_swipe_tick() {
     if ((active_animation == MODE_ANIM_ROTATE || active_animation == MODE_ANIM_FLIP) &&
         (!captured || !prepare_frame(&rotate_cv, &rotate_buf)))
       active_animation = MODE_ANIM_SLIDE;
-    if (active_animation == MODE_ANIM_FLIP && !prepare_frame(&flip_cv, &flip_buf))
+    if ((active_animation == MODE_ANIM_FLIP || active_animation == MODE_ANIM_ROTATE) &&
+        !prepare_frame(&flip_cv, &flip_buf))
       active_animation = MODE_ANIM_SLIDE;
   }
   if (MODES[cur_mode].kind == MODE_AGENT)
@@ -2521,14 +2591,18 @@ static void mode_swipe_tick() {
     flip_frame(0);
     lv_obj_remove_flag(flip_cv, LV_OBJ_FLAG_HIDDEN);
   } else if (active_animation == MODE_ANIM_ROTATE) {
-    // Render the incoming screen to PSRAM without flashing it on the LCD.
     capture_frame(rotate_cv, rotate_buf, true);
     lv_obj_add_flag(mode_page, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_move_foreground(rotate_cv);
-    lv_obj_move_foreground(slide_cv);
-    lv_obj_remove_flag(rotate_cv, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_remove_flag(slide_cv, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(flip_cv);
+    rotate_render_us = rotate_peak_us = 0;
+    rotate_frame_count = 0;
+    rotate_last_progress = -1;
+    rotate_start_ms = millis();
     mode_slide_frame(mode_page, 0);
+    lv_obj_remove_flag(flip_cv, LV_OBJ_FLAG_HIDDEN);
+    // 16 ms only while the disc rotates; normal 33 ms rate is restored on completion.
+    if (lv_anim_get_timer()) lv_timer_set_period(lv_anim_get_timer(), 16);
+    if (disp) lv_timer_set_period(lv_display_get_refr_timer(disp), 16);
   } else {
     // Low-memory fallback: slide the live incoming page, optionally with the old snapshot.
     lv_obj_set_y(mode_page, slide_dir * LCD_H);

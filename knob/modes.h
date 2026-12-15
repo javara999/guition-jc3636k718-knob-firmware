@@ -101,7 +101,7 @@ static inline int cycle_mode(const uint8_t *order, int count, int current, int d
 #define DOUBLE_TAP_MS       400
 #define HAP_MODE_JUMP       1           // mode jump = Strong Click
 #define MODE_SLIDE_MS       300         // vertical mode transition
-#define MODE_ROTATE_MS      360         // disc turn and crossfade
+#define MODE_ROTATE_MS      420         // single-pass disc rotation, faster 16 ms refresh
 #define MODE_ROTATE_ANGLE   600         // 60 degrees, in LVGL tenths of a degree
 enum ModeAnimation : uint8_t { MODE_ANIM_OFF=0, MODE_ANIM_SLIDE=1, MODE_ANIM_ROTATE=2, MODE_ANIM_FLIP=3 };
 static inline bool valid_mode_animation(uint8_t v) { return v <= MODE_ANIM_FLIP; }
