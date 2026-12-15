@@ -153,6 +153,8 @@
     "knob.animation": "화면 전환 애니메이션",
     "knob.anim_rotate": "원판 회전 (시계 / 반시계 방향)",
     "knob.anim_flip": "가로축 3D 플립",
+    "knob.anim_radar": "레이더 스윕 (시계 / 반시계 방향)",
+    "knob.anim_iris": "아이리스 (확장 / 수축)",
     "knob.anim_slide": "세로 슬라이드",
     "knob.anim_off": "끄기 (즉시 전환)",
     "knob.anim_hint": "다이얼에 저장됩니다. 위/아래 제스처로 모드를 전환합니다.",

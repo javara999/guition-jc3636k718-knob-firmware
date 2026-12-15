@@ -49,7 +49,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.4.2a2"
+#define FW_VERSION "1.4.2a3"
 #define KNOB_WIFI 0             // 1 = Wi-Fi (needs secrets.h): HTTP mode if HTTP_URL is set, now-playing source if NP_BASE_URL is set
 #define KNOB_NOW_PLAYING 0      // 1 = now-playing screen (album cover + title, Korean font). Source: KNOB_WIFI 1 + NP_BASE_URL
 
@@ -382,6 +382,7 @@ static bool shot_on = false;
 static uint16_t *slide_buf = NULL;  // separate PSRAM frame for the outgoing page
 static uint16_t *rotate_buf = NULL;  // incoming page, PSRAM only
 static uint16_t *flip_buf = NULL;
+static uint8_t *radar_angle_lut = NULL;  // PSRAM 8-bit clockwise angle per pixel
 static lv_obj_t *flip_cv = NULL;  // shared output canvas for flip and optimized disc rotation
 static uint16_t *transition_capture = NULL;
 static bool capture_only = false;
@@ -2416,6 +2417,105 @@ static void flip_frame(int32_t progress) {
   lv_obj_invalidate(flip_cv);
 }
 
+// Precompute a compact polar-angle map just once, avoiding trig or division
+// during the radar animation. 0 is the top of the display, then clockwise to 255.
+// Integer ray interpolation keeps all pixels on each sweep boundary collinear.
+static bool prepare_radar_lut() {
+  if (radar_angle_lut) return true;
+  uint8_t *lut = (uint8_t *)heap_caps_malloc(LCD_W * LCD_H, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!lut) return false;
+  const int cx = LCD_W / 2, cy = LCD_H / 2;
+  for (int y = 0; y < LCD_H; ++y) {
+    const int up = cy - y;
+    const int ay = abs(up);
+    for (int x = 0; x < LCD_W; ++x) {
+      const int right = x - cx;
+      const int ax = abs(right);
+      const int sum = ax + ay;
+      const int part = sum ? (ax * 64 + sum / 2) / sum : 0;
+      const int angle = right >= 0
+                        ? (up >= 0 ? part : 128 - part)
+                        : (up >= 0 ? 256 - part : 128 + part);
+      lut[y * LCD_W + x] = (uint8_t)angle;
+    }
+  }
+  radar_angle_lut = lut;
+  return true;
+}
+
+// Linear crossfade just at the 3-6 pixel/angle-unit boundary.
+// Both 5-bit red/blue and 6-bit green channels keep their native RGB565 layout.
+static inline uint16_t transition_mix565(uint16_t old_pixel, uint16_t new_pixel, uint32_t new_alpha) {
+  const uint32_t old_alpha = 256 - new_alpha;
+  const uint32_t rb = (((old_pixel & 0xf81fu) * old_alpha +
+                         (new_pixel & 0xf81fu) * new_alpha) >> 8) & 0xf81fu;
+  const uint32_t g  = (((old_pixel & 0x07e0u) * old_alpha +
+                         (new_pixel & 0x07e0u) * new_alpha) >> 8) & 0x07e0u;
+  return (uint16_t)(rb | g);
+}
+
+static void radar_frame(int32_t progress) {
+  if (!flip_buf || !flip_cv || !slide_buf || !rotate_buf || !radar_angle_lut) return;
+  const int n = LCD_W * LCD_H;
+  if (progress <= 0 || progress >= LCD_H) {
+    memcpy(flip_buf, progress <= 0 ? slide_buf : rotate_buf, n * sizeof(uint16_t));
+  } else {
+    const int threshold = (progress * 256 + LCD_H / 2) / LCD_H;
+    const bool clockwise = slide_dir > 0;
+    for (int i = 0; i < n; ++i) {
+      const int a = clockwise ? radar_angle_lut[i] : ((256 - radar_angle_lut[i]) & 255);
+      const int diff = threshold - a;
+      if (diff <= -3) flip_buf[i] = slide_buf[i];
+      else if (diff >= 3) flip_buf[i] = rotate_buf[i];
+      else flip_buf[i] = transition_mix565(slide_buf[i], rotate_buf[i],
+                                           (uint32_t)(diff + 3) * 256 / 6);
+    }
+  }
+  lv_image_cache_drop(lv_image_get_src(flip_cv));
+  lv_obj_invalidate(flip_cv);
+}
+
+// Upward swipe: new page opens from the center. Downward swipe: new page
+// replaces the old one from the circumference inward. Compare squared radii
+// using integer additions per pixel (no per-pixel sqrt or trig).
+static void iris_frame(int32_t progress) {
+  if (!flip_buf || !flip_cv || !slide_buf || !rotate_buf) return;
+  const int n = LCD_W * LCD_H;
+  if (progress <= 0 || progress >= LCD_H) {
+    memcpy(flip_buf, progress <= 0 ? slide_buf : rotate_buf, n * sizeof(uint16_t));
+  } else {
+    const bool expand = slide_dir > 0;
+    const int pos = expand ? progress : LCD_H - progress;
+    const int radius = ((LCD_W / 2 + 6) * pos + LCD_H / 2) / LCD_H;
+    const int inner = radius > 3 ? radius - 3 : 0;
+    const int outer = radius + 3;
+    const int inner2 = inner * inner;
+    const int outer2 = outer * outer;
+    const int range2 = outer2 - inner2;
+    const int cx = LCD_W / 2, cy = LCD_H / 2;
+    for (int y = 0; y < LCD_H; ++y) {
+      const int dy = y - cy;
+      const int dy2 = dy * dy;
+      int dx = -cx, dx2 = cx * cx;
+      const int row = y * LCD_W;
+      for (int x = 0; x < LCD_W; ++x) {
+        const int dist2 = dx2 + dy2;
+        if (dist2 <= inner2) flip_buf[row + x] = expand ? rotate_buf[row + x] : slide_buf[row + x];
+        else if (dist2 >= outer2) flip_buf[row + x] = expand ? slide_buf[row + x] : rotate_buf[row + x];
+        else {
+          uint32_t opacity = (uint32_t)(outer2 - dist2) * 256 / range2;
+          if (!expand) opacity = 256 - opacity;
+          flip_buf[row + x] = transition_mix565(slide_buf[row + x], rotate_buf[row + x], opacity);
+        }
+        dx2 += 2 * dx + 1;
+        ++dx;
+      }
+    }
+  }
+  lv_image_cache_drop(lv_image_get_src(flip_cv));
+  lv_obj_invalidate(flip_cv);
+}
+
 // Draw one RGB565 canvas instead of asking LVGL to rotate and alpha-blend two
 // full-size PSRAM canvases. Inverse mapping uses 16.16 fixed-point steps.
 static inline uint16_t rotate_sample565(const uint16_t *src, int32_t u, int32_t v) {
@@ -2485,15 +2585,26 @@ static void mode_slide_frame(void *obj, int32_t progress) {
     rotate_fast_frame(progress);
     return;
   }
+  if (active_animation == MODE_ANIM_RADAR) {
+    radar_frame(progress);
+    return;
+  }
+  if (active_animation == MODE_ANIM_IRIS) {
+    iris_frame(progress);
+    return;
+  }
   lv_obj_set_y((lv_obj_t *)obj, slide_dir * (LCD_H - progress));
   if (slide_cv && !lv_obj_has_flag(slide_cv, LV_OBJ_FLAG_HIDDEN))
     lv_obj_set_y(slide_cv, -slide_dir * progress);
 }
 
 static void mode_slide_done(lv_anim_t *a) {
-  if (active_animation == MODE_ANIM_ROTATE) {
+  if (active_animation == MODE_ANIM_ROTATE || active_animation == MODE_ANIM_RADAR ||
+      active_animation == MODE_ANIM_IRIS) {
     if (lv_anim_get_timer()) lv_timer_set_period(lv_anim_get_timer(), LV_DEF_REFR_PERIOD);
     if (disp) lv_timer_set_period(lv_display_get_refr_timer(disp), LV_DEF_REFR_PERIOD);
+  }
+  if (active_animation == MODE_ANIM_ROTATE) {
     const uint32_t elapsed = millis() - rotate_start_ms;
     DLog.printf("[rotate] %u frames / %lums, compose avg %luus peak %luus\n",
                 rotate_frame_count, (unsigned long)elapsed,
@@ -2556,11 +2667,13 @@ static void mode_swipe_tick() {
   if (active_animation != MODE_ANIM_OFF) {
     captured = prepare_frame(&slide_cv, &slide_buf);
     if (captured) capture_frame(slide_cv, slide_buf, false);
-    if ((active_animation == MODE_ANIM_ROTATE || active_animation == MODE_ANIM_FLIP) &&
-        (!captured || !prepare_frame(&rotate_cv, &rotate_buf)))
-      active_animation = MODE_ANIM_SLIDE;
-    if ((active_animation == MODE_ANIM_FLIP || active_animation == MODE_ANIM_ROTATE) &&
-        !prepare_frame(&flip_cv, &flip_buf))
+    const bool composited = active_animation == MODE_ANIM_ROTATE ||
+                            active_animation == MODE_ANIM_FLIP ||
+                            active_animation == MODE_ANIM_RADAR ||
+                            active_animation == MODE_ANIM_IRIS;
+    if (composited && (!captured || !prepare_frame(&rotate_cv, &rotate_buf) ||
+                       !prepare_frame(&flip_cv, &flip_buf) ||
+                       (active_animation == MODE_ANIM_RADAR && !prepare_radar_lut())))
       active_animation = MODE_ANIM_SLIDE;
   }
   if (MODES[cur_mode].kind == MODE_AGENT)
@@ -2590,17 +2703,20 @@ static void mode_swipe_tick() {
     lv_obj_move_foreground(flip_cv);
     flip_frame(0);
     lv_obj_remove_flag(flip_cv, LV_OBJ_FLAG_HIDDEN);
-  } else if (active_animation == MODE_ANIM_ROTATE) {
+  } else if (active_animation == MODE_ANIM_ROTATE || active_animation == MODE_ANIM_RADAR ||
+             active_animation == MODE_ANIM_IRIS) {
     capture_frame(rotate_cv, rotate_buf, true);
     lv_obj_add_flag(mode_page, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(flip_cv);
-    rotate_render_us = rotate_peak_us = 0;
-    rotate_frame_count = 0;
-    rotate_last_progress = -1;
-    rotate_start_ms = millis();
+    if (active_animation == MODE_ANIM_ROTATE) {
+      rotate_render_us = rotate_peak_us = 0;
+      rotate_frame_count = 0;
+      rotate_last_progress = -1;
+      rotate_start_ms = millis();
+    }
     mode_slide_frame(mode_page, 0);
     lv_obj_remove_flag(flip_cv, LV_OBJ_FLAG_HIDDEN);
-    // 16 ms only while the disc rotates; normal 33 ms rate is restored on completion.
+    // Raise refresh to 16 ms only for the optimized raster transitions.
     if (lv_anim_get_timer()) lv_timer_set_period(lv_anim_get_timer(), 16);
     if (disp) lv_timer_set_period(lv_display_get_refr_timer(disp), 16);
   } else {
@@ -2616,7 +2732,10 @@ static void mode_swipe_tick() {
   lv_anim_set_var(&a, mode_page);
   lv_anim_set_exec_cb(&a, mode_slide_frame);
   lv_anim_set_values(&a, 0, LCD_H);
-  lv_anim_set_duration(&a, active_animation == MODE_ANIM_FLIP ? 400 : (active_animation == MODE_ANIM_ROTATE ? MODE_ROTATE_MS : MODE_SLIDE_MS));
+  lv_anim_set_duration(&a, active_animation == MODE_ANIM_FLIP ? 400 :
+                          active_animation == MODE_ANIM_ROTATE ? MODE_ROTATE_MS :
+                          active_animation == MODE_ANIM_RADAR ? MODE_RADAR_MS :
+                          active_animation == MODE_ANIM_IRIS ? MODE_IRIS_MS : MODE_SLIDE_MS);
   lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
   lv_anim_set_completed_cb(&a, mode_slide_done);
   if (!lv_anim_start(&a)) mode_slide_done(NULL);

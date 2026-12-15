@@ -477,7 +477,7 @@ function knobLock(locked) {
 function knobShow(r) {
   const rows = r.order.map((k) => ({ kind: k, on: true }));
   for (const k of r.all) if (!r.order.includes(k)) rows.push({ kind: k, on: false });
-  knob = { rows, bt: r.bt, names: r.names, animationSupported: [0, 1, 2, 3].includes(r.animation) };
+  knob = { rows, bt: r.bt, names: r.names, animationSupported: [0, 1, 2, 3, 4, 5].includes(r.animation) };
   $("knob-fw").textContent = T("knob.fw", { v: r.fw });
   $("knob-rev-v").checked = r.rev_v;
   $("knob-rev-h").checked = r.rev_h;
@@ -488,6 +488,17 @@ function knobShow(r) {
   const fw = /^(?:1\.3\.2a(\d+)|1\.4\.(?:2|[3-9]\d*)a\d+)$/.exec(r.fw);
   $("knob-animation").querySelector('[value="3"]').disabled =
     !knob.animationSupported || (fw ? (fw[1] !== undefined && Number(fw[1]) < 15) : r.animation !== 3);
+  // Radar/Iris require the expanded enum introduced with firmware 1.4.2a3.
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:a(\d+))?$/.exec(r.fw || "");
+  const supportsRadialWipes = m && (
+    Number(m[1]) > 1 || (Number(m[1]) === 1 &&
+    (Number(m[2]) > 4 || (Number(m[2]) === 4 &&
+    (Number(m[3]) > 2 || (Number(m[3]) === 2 && (!m[4] || Number(m[4]) >= 3))))))
+  );
+  for (const value of ["4", "5"]) {
+    $("knob-animation").querySelector('[value="' + value + '"]').disabled =
+      !knob.animationSupported || !supportsRadialWipes;
+  }
   $("knob-animation").disabled = !knob.animationSupported;
   $("knob-animation-hint").textContent = T(knob.animationSupported ? "knob.anim_hint" : "knob.anim_upgrade");
   renderKnobModes();

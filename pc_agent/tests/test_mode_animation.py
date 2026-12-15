@@ -31,10 +31,10 @@ class ModeAnimationTests(unittest.TestCase):
                 self.assertEqual(h.parse_settings([h.REPORT_ID] + self.reply(animation))["animation"], animation)
 
     def test_invalid_and_corrupt(self):
-        for animation in (-1, 4, 255, "2", True, 1.5):
+        for animation in (-1, 6, 255, "2", True, 1.5):
             with self.assertRaises(ValueError):
                 h.settings_out(h.SET_WRITE, [0, 5], animation=animation)
-        self.assertIsNone(h.parse_settings(self.reply(4))["animation"])
+        self.assertIsNone(h.parse_settings(self.reply(6))["animation"])
         d = self.reply(2)
         d[59] = 1
         self.assertIsNone(h.parse_settings(d))

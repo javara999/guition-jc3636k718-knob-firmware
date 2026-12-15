@@ -9,6 +9,18 @@ and were never published. Their changes are included in the next published versi
 
 ---
 
+## 1.4.2a3 — 2026-12-15 (radar sweep and iris animations)
+
+- Add radar sweep transition (clockwise for swipe up, counterclockwise for swipe down). Cache an 8-bit angle table in PSRAM for fast per-frame rendering.
+- Add iris transition (center-out for swipe up, outside-in for swipe down) using squared-distance arithmetic, with a soft blended edge.
+- Reuse the single RGB565 output canvas and the 16 ms refresh loop; retain the previous rotate, flip, slide and off modes and preserve existing NVS mode settings.
+- Add both choices to the PC agent's Korean/English menu, with firmware version gating for older devices; update the HID settings serializer/parser and tests.
+- Keep the UAC1 USB audio IAD patch and 3.5 mm volume safety guard unchanged.
+
+**한국어:** 레이더 스윕과 아이리스 화면 전환 애니메이션 추가. 제스처 방향을 반영하고 PC 에이전트에서도 선택 가능합니다.
+
+---
+
 ## 1.4.2a2 — 2026-12-15 (smooth rotating-disc transition)
 
 - Replace two simultaneous LVGL software-rotated 360x360 PSRAM canvases with one fixed-point RGB565 compositing canvas.
