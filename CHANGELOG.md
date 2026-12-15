@@ -9,6 +9,18 @@ and were never published. Their changes are included in the next published versi
 
 ---
 
+## 1.4.2a5 — 2026-12-15 (zoom tunnel and cylinder roll)
+
+- Remove Iris from the firmware animation choices and agent menu. Its former value 5 becomes Zoom Tunnel; add Cylinder Roll at value 6. Existing Iris selection therefore switches to Zoom Tunnel automatically.
+- Zoom Tunnel shrinks the old page into a dark central tunnel and enlarges the next page with a small center crossfade. Reverse swipes zoom through both pages.
+- Cylinder Roll scrolls the old and new menu textures around a horizontal-axis barrel, with row-based perspective, edge shading and fixed-point pixel mapping.
+- Reuse the existing single PSRAM RGB565 canvas and temporary 16 ms refresh timer; log rendered frame count, average/peak render cost and maximum frame gap.
+- Preserve Radar/Rotate/Flip/Slide/Off, USB audio IAD for Windows, and 3.5 mm volume protection. PC agent provides both new choices with firmware version gating.
+
+**한국어:** 아이리스를 삭제하고 줌 터널·실린더 롤을 추가했습니다. 기존 아이리스 설정값(5)은 줌 터널로 전환되며 나머지 설정은 유지됩니다.
+
+---
+
 ## 1.4.2a4 — 2026-12-15 (smoother iris)
 
 - Increase iris duration from 380 ms to 520 ms and its temporary refresh interval from 16 ms to 12 ms. Other animations retain their timing.

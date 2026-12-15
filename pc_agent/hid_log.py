@@ -69,8 +69,8 @@ REV_V, REV_H = 1, 2
 # Optional a14 extension; legacy reports have zero in the reserved bytes.
 SET_ANIM_TAG = 0x41
 SET_OFF_ANIM_TAG, SET_OFF_ANIM = 58, 59
-ANIM_OFF, ANIM_SLIDE, ANIM_ROTATE, ANIM_FLIP, ANIM_RADAR, ANIM_IRIS = range(6)
-ANIMATIONS = (ANIM_OFF, ANIM_SLIDE, ANIM_ROTATE, ANIM_FLIP, ANIM_RADAR, ANIM_IRIS)
+ANIM_OFF, ANIM_SLIDE, ANIM_ROTATE, ANIM_FLIP, ANIM_RADAR, ANIM_ZOOM, ANIM_CYLINDER = range(7)
+ANIMATIONS = (ANIM_OFF, ANIM_SLIDE, ANIM_ROTATE, ANIM_FLIP, ANIM_RADAR, ANIM_ZOOM, ANIM_CYLINDER)
 SET_RESULTS = {0: "ok", 1: "format", 2: "count", 3: "unknown mode", 4: "duplicate", 5: "BT must stay",
                6: "unused bits", 7: "header", 8: "animation"}
 # mode kinds (knob/modes.h ModeKind) -> names as the knob shows them. Unknown kinds show as 'Mode n'

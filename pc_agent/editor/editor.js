@@ -477,7 +477,7 @@ function knobLock(locked) {
 function knobShow(r) {
   const rows = r.order.map((k) => ({ kind: k, on: true }));
   for (const k of r.all) if (!r.order.includes(k)) rows.push({ kind: k, on: false });
-  knob = { rows, bt: r.bt, names: r.names, animationSupported: [0, 1, 2, 3, 4, 5].includes(r.animation) };
+  knob = { rows, bt: r.bt, names: r.names, animationSupported: [0, 1, 2, 3, 4, 5, 6].includes(r.animation) };
   $("knob-fw").textContent = T("knob.fw", { v: r.fw });
   $("knob-rev-v").checked = r.rev_v;
   $("knob-rev-h").checked = r.rev_h;
@@ -488,16 +488,29 @@ function knobShow(r) {
   const fw = /^(?:1\.3\.2a(\d+)|1\.4\.(?:2|[3-9]\d*)a\d+)$/.exec(r.fw);
   $("knob-animation").querySelector('[value="3"]').disabled =
     !knob.animationSupported || (fw ? (fw[1] !== undefined && Number(fw[1]) < 15) : r.animation !== 3);
-  // Radar/Iris require the expanded enum introduced with firmware 1.4.2a3.
+  // Radar has been supported since 1.4.2a3; values 5/6 are Zoom/Cylinder
+  // only from 1.4.2a5. Earlier firmware used value 5 for removed Iris.
   const m = /^(\d+)\.(\d+)\.(\d+)(?:a(\d+))?$/.exec(r.fw || "");
-  const supportsRadialWipes = m && (
-    Number(m[1]) > 1 || (Number(m[1]) === 1 &&
-    (Number(m[2]) > 4 || (Number(m[2]) === 4 &&
-    (Number(m[3]) > 2 || (Number(m[3]) === 2 && (!m[4] || Number(m[4]) >= 3))))))
-  );
-  for (const value of ["4", "5"]) {
+  const versionAtLeast = (major, minor, patch, alpha) => {
+    if (!m) return false;
+    const v = [Number(m[1]), Number(m[2]), Number(m[3])];
+    const target = [major, minor, patch];
+    for (let i = 0; i < 3; i++) {
+      if (v[i] !== target[i]) return v[i] > target[i];
+    }
+    return m[4] === undefined || Number(m[4]) >= alpha;
+  };
+  const radarAvailable = versionAtLeast(1, 4, 2, 3);
+  const tunnelAvailable = versionAtLeast(1, 4, 2, 5);
+  $("knob-animation").querySelector('[value="4"]').disabled =
+    !knob.animationSupported || !radarAvailable;
+  for (const value of ["5", "6"]) {
     $("knob-animation").querySelector('[value="' + value + '"]').disabled =
-      !knob.animationSupported || !supportsRadialWipes;
+      !knob.animationSupported || !tunnelAvailable;
+  }
+  // Do not present the old firmware's Iris(5) as Zoom Tunnel.
+  if (!tunnelAvailable && Number(r.animation) === 5) {
+    $("knob-animation").value = "2";
   }
   $("knob-animation").disabled = !knob.animationSupported;
   $("knob-animation-hint").textContent = T(knob.animationSupported ? "knob.anim_hint" : "knob.anim_upgrade");

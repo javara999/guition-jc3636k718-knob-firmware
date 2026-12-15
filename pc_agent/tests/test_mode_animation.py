@@ -30,11 +30,16 @@ class ModeAnimationTests(unittest.TestCase):
                 self.assertEqual(r[63], sum(r[1:63]) & 255)
                 self.assertEqual(h.parse_settings([h.REPORT_ID] + self.reply(animation))["animation"], animation)
 
+    def test_replacement_animation_protocol_ids(self):
+        self.assertEqual(h.ANIM_ZOOM, 5)
+        self.assertEqual(h.ANIM_CYLINDER, 6)
+        self.assertEqual(h.ANIMATIONS, tuple(range(7)))
+
     def test_invalid_and_corrupt(self):
-        for animation in (-1, 6, 255, "2", True, 1.5):
+        for animation in (-1, 7, 255, "2", True, 1.5):
             with self.assertRaises(ValueError):
                 h.settings_out(h.SET_WRITE, [0, 5], animation=animation)
-        self.assertIsNone(h.parse_settings(self.reply(6))["animation"])
+        self.assertIsNone(h.parse_settings(self.reply(7))["animation"])
         d = self.reply(2)
         d[59] = 1
         self.assertIsNone(h.parse_settings(d))
