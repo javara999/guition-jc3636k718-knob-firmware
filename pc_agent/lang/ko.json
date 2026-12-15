@@ -155,7 +155,6 @@
     "knob.anim_flip": "가로축 3D 플립",
     "knob.anim_radar": "레이더 스윕 (시계 / 반시계 방향)",
     "knob.anim_zoom": "줌 터널 (축소 / 확대)",
-    "knob.anim_cylinder": "실린더 롤 (위 / 아래)",
     "knob.anim_slide": "세로 슬라이드",
     "knob.anim_off": "끄기 (즉시 전환)",
     "knob.anim_hint": "다이얼에 저장됩니다. 위/아래 제스처로 모드를 전환합니다.",

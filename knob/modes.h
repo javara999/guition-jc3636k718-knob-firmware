@@ -105,13 +105,11 @@ static inline int cycle_mode(const uint8_t *order, int count, int current, int d
 #define MODE_ROTATE_ANGLE   600         // 60 degrees, in LVGL tenths of a degree
 #define MODE_RADAR_MS       480         // clockwise/counterclockwise radial sweep
 #define MODE_ZOOM_MS        560         // center-depth transition with smooth scaling
-#define MODE_CYLINDER_MS    600         // vertical cylindrical roller
 enum ModeAnimation : uint8_t {
   MODE_ANIM_OFF=0, MODE_ANIM_SLIDE=1, MODE_ANIM_ROTATE=2,
-  MODE_ANIM_FLIP=3, MODE_ANIM_RADAR=4, MODE_ANIM_ZOOM=5,
-  MODE_ANIM_CYLINDER=6
+  MODE_ANIM_FLIP=3, MODE_ANIM_RADAR=4, MODE_ANIM_ZOOM=5
 };
-static inline bool valid_mode_animation(uint8_t v) { return v <= MODE_ANIM_CYLINDER; }
+static inline bool valid_mode_animation(uint8_t v) { return v <= MODE_ANIM_ZOOM; }
 // Media page: one detent = one track; detents within this time after a skip are dropped (no double skips)
 #define MEDIA_SKIP_LOCK_MS  400
 

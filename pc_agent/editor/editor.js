@@ -477,7 +477,7 @@ function knobLock(locked) {
 function knobShow(r) {
   const rows = r.order.map((k) => ({ kind: k, on: true }));
   for (const k of r.all) if (!r.order.includes(k)) rows.push({ kind: k, on: false });
-  knob = { rows, bt: r.bt, names: r.names, animationSupported: [0, 1, 2, 3, 4, 5, 6].includes(r.animation) };
+  knob = { rows, bt: r.bt, names: r.names, animationSupported: [0, 1, 2, 3, 4, 5].includes(r.animation) };
   $("knob-fw").textContent = T("knob.fw", { v: r.fw });
   $("knob-rev-v").checked = r.rev_v;
   $("knob-rev-h").checked = r.rev_h;
@@ -488,8 +488,8 @@ function knobShow(r) {
   const fw = /^(?:1\.3\.2a(\d+)|1\.4\.(?:2|[3-9]\d*)a\d+)$/.exec(r.fw);
   $("knob-animation").querySelector('[value="3"]').disabled =
     !knob.animationSupported || (fw ? (fw[1] !== undefined && Number(fw[1]) < 15) : r.animation !== 3);
-  // Radar has been supported since 1.4.2a3; values 5/6 are Zoom/Cylinder
-  // only from 1.4.2a5. Earlier firmware used value 5 for removed Iris.
+  // Radar has been supported since 1.4.2a3; Zoom(5) since 1.4.2a5.
+  // Version 1.4.2a6 removes Cylinder(6), which the device migrates to Zoom.
   const m = /^(\d+)\.(\d+)\.(\d+)(?:a(\d+))?$/.exec(r.fw || "");
   const versionAtLeast = (major, minor, patch, alpha) => {
     if (!m) return false;
@@ -504,10 +504,8 @@ function knobShow(r) {
   const tunnelAvailable = versionAtLeast(1, 4, 2, 5);
   $("knob-animation").querySelector('[value="4"]').disabled =
     !knob.animationSupported || !radarAvailable;
-  for (const value of ["5", "6"]) {
-    $("knob-animation").querySelector('[value="' + value + '"]').disabled =
-      !knob.animationSupported || !tunnelAvailable;
-  }
+  $("knob-animation").querySelector('[value="5"]').disabled =
+    !knob.animationSupported || !tunnelAvailable;
   // Do not present the old firmware's Iris(5) as Zoom Tunnel.
   if (!tunnelAvailable && Number(r.animation) === 5) {
     $("knob-animation").value = "2";

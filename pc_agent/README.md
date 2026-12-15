@@ -240,7 +240,7 @@ The tray, message boxes and settings window take their text from `lang/<code>.js
   read its content.
 - The settings window's **Knob** button sends the knob one settings report (read, or write on **Apply to knob**):
   mode order, hidden modes, Scroll direction, colours and mode animation only — never keys or actions.
-- With knob firmware **1.4.2a5+**, the animation menu adds **Zoom Tunnel** and **Cylinder Roll**, plus the existing Radar Sweep (available since 1.4.2a3). Iris has been removed; a saved Iris setting becomes Zoom Tunnel after flashing 1.4.2a5. Older firmware has the new choices disabled. Existing saved modes and USB audio safety are unchanged.
+- With knob firmware **1.4.2a6+**, the animation menu offers **Zoom Tunnel** and Radar Sweep (available since 1.4.2a3), alongside Rotate, Flip, Slide and Off. Cylinder Roll has been removed; an old saved Cylinder Roll setting (6) automatically becomes Zoom Tunnel (5). Zoom Tunnel's existing directions and timing remain unchanged. Older firmware has unsupported options disabled. Existing saved modes and USB audio safety are unchanged.
 - Reads the foreground window's exe name (and, only if a set uses `titles`, its title) to pick the set.
   Titles are compared in memory and never written anywhere.
 - Reads the knob's battery % from the Windows Bluetooth device properties (SetupAPI), not from the knob directly.

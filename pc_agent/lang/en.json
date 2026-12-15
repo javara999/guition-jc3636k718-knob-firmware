@@ -155,7 +155,6 @@
     "knob.anim_flip": "Horizontal axis 3D flip",
     "knob.anim_radar": "Radar sweep (clockwise / counterclockwise)",
     "knob.anim_zoom": "Zoom tunnel (in / out)",
-    "knob.anim_cylinder": "Cylinder roll (up / down)",
     "knob.anim_slide": "Vertical slide",
     "knob.anim_off": "Off (instant)",
     "knob.anim_hint": "Saved on the knob. Swipe up/down to switch modes.",

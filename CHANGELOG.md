@@ -9,6 +9,17 @@ and were never published. Their changes are included in the next published versi
 
 ---
 
+## 1.4.2a6 — 2026-12-15 (remove cylinder roll)
+
+- Remove Cylinder Roll from the firmware, UI and HID settings choices. The remaining animations are Off, Slide, Disc Rotate, 3D Flip, Radar Sweep and Zoom Tunnel.
+- Keep the Zoom Tunnel renderer, timing, 560 ms duration and existing upward/downward zoom directions **unchanged**.
+- Automatically migrate persisted animation value 6 (former Cylinder Roll) to value 5 (Zoom Tunnel) during device settings load, saving the normalized value to NVS. All other menu/user settings are preserved.
+- Retain the 16 ms composited transition refresh, USB Audio IAD fix, and 3.5 mm audio safety protection.
+
+**한국어:** 실린더 롤만 제거하고 줌 터널의 방향·속도·효과는 변경하지 않았습니다. 실린더 롤을 선택했던 노브는 줌 터널로 자동 전환됩니다.
+
+---
+
 ## 1.4.2a5 — 2026-12-15 (zoom tunnel and cylinder roll)
 
 - Remove Iris from the firmware animation choices and agent menu. Its former value 5 becomes Zoom Tunnel; add Cylinder Roll at value 6. Existing Iris selection therefore switches to Zoom Tunnel automatically.

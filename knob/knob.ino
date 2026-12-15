@@ -49,7 +49,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.4.2a5"
+#define FW_VERSION "1.4.2a6"
 #define KNOB_WIFI 0             // 1 = Wi-Fi (needs secrets.h): HTTP mode if HTTP_URL is set, now-playing source if NP_BASE_URL is set
 #define KNOB_NOW_PLAYING 0      // 1 = now-playing screen (album cover + title, Korean font). Source: KNOB_WIFI 1 + NP_BASE_URL
 
@@ -382,8 +382,6 @@ static bool shot_on = false;
 static uint16_t *slide_buf = NULL;  // separate PSRAM frame for the outgoing page
 static uint16_t *rotate_buf = NULL;  // incoming page, PSRAM only
 static uint16_t *flip_buf = NULL;
-static uint16_t cylinder_y_map[LCD_H];
-static bool cylinder_map_ready = false;
 static uint8_t *radar_angle_lut = NULL;  // PSRAM 8-bit clockwise angle per pixel
 static lv_obj_t *flip_cv = NULL;  // shared output canvas for flip and optimized disc rotation
 static uint16_t *transition_capture = NULL;
@@ -2480,13 +2478,6 @@ static void radar_frame(int32_t progress) {
   lv_obj_invalidate(flip_cv);
 }
 
-// Fast RGB565 shading for the curved surface. PSRAM reads are scanline-local.
-static inline uint16_t shade_pixel565(uint16_t c, uint32_t light) {
-  const uint32_t rb = (((c & 0xf81fu) * light) >> 8) & 0xf81fu;
-  const uint32_t g = (((c & 0x07e0u) * light) >> 8) & 0x07e0u;
-  return (uint16_t)(rb | g);
-}
-
 static void effect_frame_finish(uint32_t started) {
   lv_image_cache_drop(lv_image_get_src(flip_cv));
   lv_obj_invalidate(flip_cv);
@@ -2543,54 +2534,6 @@ static void zoom_tunnel_frame(int32_t progress) {
         const uint16_t a = row[ix];
         dst[x] = alpha == 0 || alpha == 256 ? a :
                  transition_mix565(a, next_row[ix], (uint32_t)alpha);
-      }
-    }
-  }
-  effect_frame_finish(t0);
-}
-
-// Compact lookup of a horizontal-axis cylinder's near/far curvature.
-// Middle rows are foreshortened, with no trig inside the scanline loop.
-static void cylinder_map_prepare() {
-  if (cylinder_map_ready) return;
-  const int cy = LCD_H / 2;
-  for (int y = 0; y < LCD_H; ++y) {
-    const int d = y - cy, ad = abs(d);
-    const int scale = 176 + 80 * ad * ad / (cy * cy);
-    cylinder_y_map[y] = (uint16_t)max(0, min(LCD_H - 1, cy + d * scale / 256));
-  }
-  cylinder_map_ready = true;
-}
-
-// Roll outgoing/incoming menu textures continuously over a curved drum.
-// Each output scanline reads only one input row, with fixed-point x sampling.
-// Vertical warp, edge compression and soft shading convey barrel depth.
-static void cylinder_roll_frame(int32_t progress) {
-  if (!flip_buf || !flip_cv || !slide_buf || !rotate_buf) return;
-  const uint32_t t0 = micros();
-  const int n = LCD_W * LCD_H;
-  if (progress <= 0 || progress >= LCD_H) {
-    memcpy(flip_buf, progress <= 0 ? slide_buf : rotate_buf, n * 2);
-  } else {
-    const int cy = LCD_H / 2, cx = LCD_W / 2;
-    const int depth = (int)lroundf(sinf(3.14159265f * progress / LCD_H) * 256.0f);
-    const int travel = slide_dir > 0 ? progress : -progress;
-    for (int y = 0; y < LCD_H; ++y) {
-      const int bend = ((int)cylinder_y_map[y] - y) * depth / 256;
-      int tex_y = y + bend + travel;
-      if (tex_y < 0) tex_y += LCD_H * 2;
-      if (tex_y >= LCD_H * 2) tex_y -= LCD_H * 2;
-      const uint16_t *src = (tex_y >= LCD_H ? rotate_buf : slide_buf) +
-                            (tex_y % LCD_H) * LCD_W;
-      const int edge = abs(y - cy);
-      const int step = 65536 + depth * edge * 8192 / (256 * cy);
-      int32_t sx = (cx << 16) - cx * step + 32768;
-      uint16_t *dst = flip_buf + y * LCD_W;
-      uint32_t light = 256 - depth * edge * 54 / (256 * cy);
-      if (abs(tex_y - LCD_H) < 3) light = min(light, (uint32_t)224);
-      for (int x = 0; x < LCD_W; ++x, sx += step) {
-        const int ix = sx >> 16;
-        dst[x] = (unsigned)ix < LCD_W ? shade_pixel565(src[ix], light) : 0;
       }
     }
   }
@@ -2674,10 +2617,6 @@ static void mode_slide_frame(void *obj, int32_t progress) {
     zoom_tunnel_frame(progress);
     return;
   }
-  if (active_animation == MODE_ANIM_CYLINDER) {
-    cylinder_roll_frame(progress);
-    return;
-  }
   lv_obj_set_y((lv_obj_t *)obj, slide_dir * (LCD_H - progress));
   if (slide_cv && !lv_obj_has_flag(slide_cv, LV_OBJ_FLAG_HIDDEN))
     lv_obj_set_y(slide_cv, -slide_dir * progress);
@@ -2685,14 +2624,13 @@ static void mode_slide_frame(void *obj, int32_t progress) {
 
 static void mode_slide_done(lv_anim_t *a) {
   if (active_animation == MODE_ANIM_ROTATE || active_animation == MODE_ANIM_RADAR ||
-      active_animation == MODE_ANIM_ZOOM || active_animation == MODE_ANIM_CYLINDER) {
+      active_animation == MODE_ANIM_ZOOM) {
     if (lv_anim_get_timer()) lv_timer_set_period(lv_anim_get_timer(), LV_DEF_REFR_PERIOD);
     if (disp) lv_timer_set_period(lv_display_get_refr_timer(disp), LV_DEF_REFR_PERIOD);
   }
-  if (active_animation == MODE_ANIM_ZOOM || active_animation == MODE_ANIM_CYLINDER) {
+  if (active_animation == MODE_ANIM_ZOOM) {
     const uint32_t elapsed = millis() - effect_start_ms;
-    DLog.printf("[%s] %u frames / %lums, avg %luus peak %luus gap %luus\n",
-                active_animation == MODE_ANIM_ZOOM ? "zoom" : "cylinder",
+    DLog.printf("[zoom] %u frames / %lums, avg %luus peak %luus gap %luus\n",
                 effect_frame_count, (unsigned long)elapsed,
                 (unsigned long)(effect_frame_count ? effect_render_us / effect_frame_count : 0),
                 (unsigned long)effect_peak_us, (unsigned long)effect_max_frame_gap_us);
@@ -2763,8 +2701,7 @@ static void mode_swipe_tick() {
     const bool composited = active_animation == MODE_ANIM_ROTATE ||
                             active_animation == MODE_ANIM_FLIP ||
                             active_animation == MODE_ANIM_RADAR ||
-                            active_animation == MODE_ANIM_ZOOM ||
-                            active_animation == MODE_ANIM_CYLINDER;
+                            active_animation == MODE_ANIM_ZOOM;
     if (composited && (!captured || !prepare_frame(&rotate_cv, &rotate_buf) ||
                        !prepare_frame(&flip_cv, &flip_buf) ||
                        (active_animation == MODE_ANIM_RADAR && !prepare_radar_lut())))
@@ -2798,7 +2735,7 @@ static void mode_swipe_tick() {
     flip_frame(0);
     lv_obj_remove_flag(flip_cv, LV_OBJ_FLAG_HIDDEN);
   } else if (active_animation == MODE_ANIM_ROTATE || active_animation == MODE_ANIM_RADAR ||
-             active_animation == MODE_ANIM_ZOOM || active_animation == MODE_ANIM_CYLINDER) {
+             active_animation == MODE_ANIM_ZOOM) {
     capture_frame(rotate_cv, rotate_buf, true);
     lv_obj_add_flag(mode_page, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(flip_cv);
@@ -2807,12 +2744,10 @@ static void mode_swipe_tick() {
       rotate_frame_count = 0;
       rotate_last_progress = -1;
       rotate_start_ms = millis();
-    } else if (active_animation == MODE_ANIM_ZOOM ||
-               active_animation == MODE_ANIM_CYLINDER) {
+    } else if (active_animation == MODE_ANIM_ZOOM) {
       effect_render_us = effect_peak_us = effect_max_frame_gap_us = effect_last_frame_us = 0;
       effect_frame_count = 0;
       effect_start_ms = millis();
-      if (active_animation == MODE_ANIM_CYLINDER) cylinder_map_prepare();
     }
     mode_slide_frame(mode_page, 0);
     lv_obj_remove_flag(flip_cv, LV_OBJ_FLAG_HIDDEN);
@@ -2835,11 +2770,9 @@ static void mode_swipe_tick() {
   lv_anim_set_duration(&a, active_animation == MODE_ANIM_FLIP ? 400 :
                           active_animation == MODE_ANIM_ROTATE ? MODE_ROTATE_MS :
                           active_animation == MODE_ANIM_RADAR ? MODE_RADAR_MS :
-                          active_animation == MODE_ANIM_ZOOM ? MODE_ZOOM_MS :
-                          active_animation == MODE_ANIM_CYLINDER ? MODE_CYLINDER_MS : MODE_SLIDE_MS);
-  // New effects apply their own scaling/easing; keep regular time intervals.
-  lv_anim_set_path_cb(&a, active_animation == MODE_ANIM_ZOOM ||
-                          active_animation == MODE_ANIM_CYLINDER ?
+                          active_animation == MODE_ANIM_ZOOM ? MODE_ZOOM_MS : MODE_SLIDE_MS);
+  // Zoom's original linear timer and internal scaling are unchanged.
+  lv_anim_set_path_cb(&a, active_animation == MODE_ANIM_ZOOM ?
                           lv_anim_path_linear : lv_anim_path_ease_in_out);
   lv_anim_set_completed_cb(&a, mode_slide_done);
   if (!lv_anim_start(&a)) mode_slide_done(NULL);
@@ -3741,7 +3674,12 @@ static void settings_load() {
     else DLog.printf("[set] stored order rejected (%d) -> all modes\n", rc);
   }
   mode_animation = prefs.getUChar("mode_anim", MODE_ANIM_ROTATE);
-  if (!valid_mode_animation(mode_animation)) mode_animation = MODE_ANIM_ROTATE;
+  // 6 was Cylinder Roll (removed in 1.4.2a6). Migrate to Zoom Tunnel (5),
+  // retaining all other settings and avoiding a hidden unsupported animation.
+  if (mode_animation == 6) {
+    mode_animation = MODE_ANIM_ZOOM;
+    prefs.putUChar("mode_anim", mode_animation);
+  } else if (!valid_mode_animation(mode_animation)) mode_animation = MODE_ANIM_ROTATE;
   rev_v = prefs.getBool("rev_v", false);
   rev_h = prefs.getBool("rev_h", false);
   col_v = prefs.getUInt("col_v", RING_SCROLL_V_FLASH) & 0xFFFFFF;
